@@ -45,10 +45,13 @@ import com.nk450.companion.map.MapMath
 import com.nk450.companion.map.OfflineMap
 import com.nk450.companion.map.Place
 import com.nk450.companion.map.PlaceSearch
+import com.nk450.companion.map.Pose
+import com.nk450.companion.map.Sun
 import com.nk450.companion.ride.AutoStart
 import com.nk450.companion.ride.RideService
 import com.nk450.companion.ui.BikePage
 import com.nk450.companion.ui.Field
+import com.nk450.companion.ui.GoogleMapPanel
 import com.nk450.companion.ui.Ink
 import com.nk450.companion.ui.Page
 import com.nk450.companion.ui.TripsPage
@@ -145,6 +148,8 @@ class MainActivity : ComponentActivity() {
         title("NK450 Companion")
         status = label(16f, Ink.accent)
         picture = ImageView(this@MainActivity).apply { adjustViewBounds = true; setBackgroundColor(Color.DKGRAY); col.addView(this) }
+        googleSlot = FrameLayout(this@MainActivity).apply { visibility = View.GONE }
+        col.addView(googleSlot, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(300)))
         screens = LinearLayout(this@MainActivity).apply {
             for ((t, f) in listOf<Pair<String, (RideService) -> Unit>>("Zoom in" to { it.zoom(1) }, "Zoom out" to { it.zoom(-1) }, "Next screen" to { it.nextScreen() }))
                 addView(bigButton(t, false) { RideService.instance?.let(f) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -177,6 +182,32 @@ class MainActivity : ComponentActivity() {
         label(13f, Color.LTGRAY, "Or find a place in Google Maps, tap Share and choose \"Navigate on my 450NK\".")
     }
 
+    // ---- Google's map on the phone screen ----
+
+    private lateinit var googleSlot: FrameLayout
+    private var google: GoogleMapPanel? = null
+    private val googlePossible by lazy { GoogleMapPanel.hasKey(this) }
+
+    /** Off while the ride is meant for the dash, so Google's map is never used together with the bike's screen. */
+    private fun googleWanted() = (googlePossible || prefs.getBoolean("googleTest", false)) && prefs.getBoolean("googleMap", true) &&
+        RideService.instance?.wantsDash != true
+
+    private fun showGoogle(): Boolean {
+        if (!googleWanted()) { dropGoogle(); return false }
+        val panel = google ?: GoogleMapPanel(this).also { google = it; googleSlot.addView(it); it.resume() }
+        googleSlot.visibility = View.VISIBLE
+        val service = RideService.instance
+        val pose = service?.currentPose() ?: position()?.let { Pose(it, 0.0, 0.0, 0, 0f) }
+        val night = service?.night() ?: (RideService.colors == RideService.NIGHT ||
+            RideService.colors == RideService.AUTO && pose != null && Sun.isDark(pose.at, System.currentTimeMillis()))
+        panel.show(pose, RideService.headingUp && service != null, service?.route(), RideService.destination, night)
+        return true
+    }
+    private fun dropGoogle() {
+        google?.let { it.pause(); it.destroy() }; google = null; googleSlot.visibility = View.GONE
+    }
+    private fun phoneMapName() = if (!googlePossible) "Phone map: our map (Google Maps needs a key)" else if (prefs.getBoolean("googleMap", true)) "Phone map: Google Maps" else "Phone map: our map"
+
     private lateinit var autoText: TextView
     private lateinit var mapText: TextView
     private lateinit var traffic: View
@@ -196,6 +227,12 @@ class MainActivity : ComponentActivity() {
         heading("Map")
         mapText = label(15f, Ink.soft)
         button("Download the offline map") { downloadMap() }
+        lateinit var provider: Button
+        provider = button(phoneMapName()) {
+            if (!googlePossible) toast("This build has no Google Maps key yet. The dash always uses our own map.")
+            else { prefs.edit().putBoolean("googleMap", !prefs.getBoolean("googleMap", true)).apply(); provider.text = phoneMapName() }
+        }
+        label(13f, Ink.soft, "Google Maps shows live traffic on the phone screen while the dash is not in use. The dash always shows our own map.")
         val names = listOf("Map colors: automatic", "Map colors: always day", "Map colors: always night")
         lateinit var colors: Button
         colors = button(names[RideService.colors]) {
@@ -345,16 +382,17 @@ class MainActivity : ComponentActivity() {
                 showAutoStart()
                 mapText.text = OfflineMap.state(this@MainActivity)
             }
-            picture.visibility = if (service == null) View.GONE else View.VISIBLE
-            service?.picture()?.let(picture::setImageBitmap)
+            val google = tab == 0 && showGoogle()
+            picture.visibility = if (service == null || google) View.GONE else View.VISIBLE
+            if (!google) service?.picture()?.let(picture::setImageBitmap)
             service?.report?.lastResult?.let { prefs.edit().putString("result", it).apply() }
             result.text = prefs.getString("result", null) ?: "None yet. Start the map, lock the phone for a minute, then unlock it."
             if (tab == 3) logs.text = AppLog.tail(40)
             ticker.postDelayed(this, 700)
         }
     }
-    override fun onResume() { super.onResume(); ticker.removeCallbacks(refresh); refresh.run(); if (tab == 1 || tab == 2) show(tab) }
-    override fun onPause() { ticker.removeCallbacks(refresh); super.onPause() }
+    override fun onResume() { super.onResume(); ticker.removeCallbacks(refresh); google?.resume(); refresh.run(); if (tab == 1 || tab == 2) show(tab) }
+    override fun onPause() { ticker.removeCallbacks(refresh); google?.pause(); super.onPause() }
 
     private fun start(qr: String?) = withPermissions {
         startForegroundService(Intent(this, RideService::class.java)
@@ -393,7 +431,7 @@ class MainActivity : ComponentActivity() {
     /** Shows one dialog at a time, so a newly shared place replaces the previous question. */
     private fun only(b: AlertDialog.Builder) { question?.dismiss(); question = b.show() }
 
-    override fun onDestroy() { question?.dismiss(); super.onDestroy() }
+    override fun onDestroy() { question?.dismiss(); google?.destroy(); google = null; super.onDestroy() }
 
     // ---- saved places and gas ----
 

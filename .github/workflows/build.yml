@@ -24,6 +24,8 @@ jobs:
           key: gradle-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
       - name: Unit tests and APK
         id: build
+        env:
+          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
         run: |
           set -o pipefail
           ./gradlew --no-daemon --console=plain testDebugUnitTest assembleDebug 2>&1 | tee build.log

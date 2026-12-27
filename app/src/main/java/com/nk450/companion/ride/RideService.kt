@@ -246,6 +246,9 @@ class RideService : Service(), FrameSource {
     fun open(url: java.net.URL) = tiles.open(url)
     fun reopenMap() = tiles.reopen()
     fun position(): LatLon? = pose?.at
+    fun currentPose(): Pose? = pose
+    fun route() = navigator?.route
+    fun night() = isNight(pose)
     fun picture(): Bitmap? = synchronized(videoLock) { video }?.copyPicture()
 
     /** Restarts drawing if frames stop, and logs a summary every 30 seconds. */

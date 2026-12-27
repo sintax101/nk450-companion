@@ -19,6 +19,7 @@ dash without Android Auto and without keeping the phone screen on.
 | Maintenance reminders | Implemented, tested on an emulator |
 | Handlebar buttons | Experimental, never tested with the bike |
 | Backup and restore | Implemented, tested on an emulator without the file picker |
+| Google map with traffic on the phone screen | Implemented, not verified: needs an API key and a real phone. Never used on the dash |
 | Voice | Left out on purpose |
 | Live traffic on the dash | Not supported: no free source allows it |
 | RPM, gear, fuel level | Not supported: a no-T-Box 450NK did not share them |

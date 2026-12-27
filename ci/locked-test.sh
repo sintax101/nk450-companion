@@ -79,6 +79,10 @@ tap "=Bike"; sleep 2; fill 5000 11 650; fill 5250 10 600
 tap "=Add a maintenance reminder"; sleep 2; adb shell input text Chain; adb shell input keyevent KEYCODE_TAB; adb shell input text 500; adb shell input keyevent KEYCODE_TAB; adb shell input text 0; tap "=Save"; sleep 2
  adb exec-out screencap -p > out/7-bike.png
 tap "=Setup"; sleep 2; adb exec-out screencap -p > out/8-setup.png
+# Google's map view without a key: it must open, stay empty and never break the app. Then back to our own map.
+adb shell am broadcast -n $PKG/.TestBikeReceiver --ez google true >/dev/null; sleep 2
+tap "=Ride"; sleep 15; adb exec-out screencap -p > out/9-google.png
+tap "=Trips"; sleep 2; tap "=Ride"; sleep 3; tap "=Use on the phone only"; sleep 12; adb exec-out screencap -p > out/9b-google-ride.png; tap "=Stop"; sleep 2
 # The bike switches on while the app is closed and the phone is locked.
 adb shell pm grant $PKG android.permission.ACCESS_BACKGROUND_LOCATION
 adb shell dumpsys deviceidle whitelist +$PKG >/dev/null
@@ -88,5 +92,5 @@ adb shell am broadcast -n $PKG/.TestBikeReceiver >/dev/null; sleep 40
 adb shell run-as $PKG cat files/logs/nk450-log.txt > out/app-log.txt
 adb logcat -d -b crash > out/crash.txt
 kill $GPS
-cat out/drive.txt; grep -E "\[(TEST|NAV|SHARE|TRIP|AUTO|RIDE|MAP|KEYS|FUEL)\]" out/app-log.txt
+cat out/drive.txt; grep -E "\[(TEST|NAV|SHARE|TRIP|GOOGLE|AUTO|RIDE|MAP|KEYS|FUEL)\]" out/app-log.txt
 grep -q "\[NAV\] arrived" out/app-log.txt && grep -q "auto=true" out/app-log.txt && grep -q "offline map ready" out/app-log.txt && grep -q "same after restore: true, wrong file refused: true" out/app-log.txt
