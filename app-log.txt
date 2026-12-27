@@ -1,0 +1,80 @@
+12-27 15:46:58.372 ==== app start, Android 15, sdk_gphone64_x86_64 ====
+12-27 15:47:17.868 [MAP] download started
+12-27 15:49:51.741 [MAP] offline map ready, 590131647 bytes
+12-27 15:50:03.070 [TILES] mobile data ready
+12-27 15:50:03.075 [MAP] using the offline map
+12-27 15:50:03.092 [MAP] dash map: OWN, Google authorized: false
+12-27 15:50:03.151 [GPS] using fused
+12-27 15:50:03.298 [VIDEO] started 800x384 at 10 fps
+12-27 15:50:03.308 [RIDE] started dash=false auto=false
+12-27 15:50:15.590 [SHARE] exact=false matches=8
+12-27 15:50:24.382 [SHARE] exact=true matches=1
+12-27 15:50:30.500 [DEST] set
+12-27 15:50:31.201 [NAV] route ready: 2.1 km, 8 steps, 7 min
+12-27 15:50:33.319 [RIDE] screenOff=false frames=292 dash=false fixAge=352ms accuracy=5.0m speed=0km/h zoom=17.8 tiles=0/0 failed, 21 offline
+12-27 15:50:49.975 [NAV] next step type 15 in 90 m
+12-27 15:50:50.981 [TRIP] started
+12-27 15:50:57.623 [NAV] next step type 15 in 223 m
+12-27 15:51:03.335 [RIDE] screenOff=false frames=590 dash=false fixAge=1361ms accuracy=5.0m speed=42km/h zoom=16.6 tiles=0/0 failed, 75 offline
+12-27 15:51:16.674 [NAV] next step type 10 in 212 m
+12-27 15:51:18.256 [TEST] screen off
+12-27 15:51:33.354 [RIDE] screenOff=true frames=886 dash=false fixAge=635ms accuracy=5.0m speed=43km/h zoom=17.8 tiles=0/0 failed, 77 offline
+12-27 15:51:34.729 [NAV] next step type 15 in 723 m
+12-27 15:52:03.367 [RIDE] screenOff=true frames=1186 dash=false fixAge=564ms accuracy=5.0m speed=43km/h zoom=15.9 tiles=0/0 failed, 101 offline
+12-27 15:52:12.842 [NAV] left the route
+12-27 15:52:13.148 [NAV] route ready: 1.2 km, 5 steps, 4 min
+12-27 15:52:13.148 [NAV] next step type 10 in 27 m
+12-27 15:52:28.318 [NAV] left the route
+12-27 15:52:28.422 [NAV] route ready: 1.4 km, 6 steps, 5 min
+12-27 15:52:28.422 [NAV] next step type 10 in 14 m
+12-27 15:52:29.321 [NAV] next step type 10 in 204 m
+12-27 15:52:33.375 [RIDE] screenOff=true frames=1485 dash=false fixAge=48ms accuracy=5.0m speed=43km/h zoom=16.8 tiles=0/0 failed, 105 offline
+12-27 15:52:46.368 [NAV] next step type 15 in 386 m
+12-27 15:53:03.402 [RIDE] screenOff=true frames=1785 dash=false fixAge=991ms accuracy=5.0m speed=43km/h zoom=16.3 tiles=0/0 failed, 110 offline
+12-27 15:53:19.465 [NAV] next step type 15 in 678 m
+12-27 15:53:33.417 [RIDE] screenOff=true frames=2085 dash=false fixAge=920ms accuracy=5.0m speed=43km/h zoom=16.1 tiles=0/0 failed, 121 offline
+12-27 15:54:03.430 [RIDE] screenOff=true frames=2385 dash=false fixAge=848ms accuracy=5.0m speed=43km/h zoom=16.7 tiles=0/0 failed, 123 offline
+12-27 15:54:16.635 [NAV] next step type 4 in 90 m
+12-27 15:54:22.650 [NAV] arrived
+12-27 15:54:33.444 [RIDE] screenOff=true frames=2684 dash=false fixAge=770ms accuracy=5.0m speed=0km/h zoom=17.8 tiles=0/0 failed, 129 offline
+12-27 15:54:33.809 [TEST] PASSED so far (the full test is 10 minutes)
+12-27 15:54:33.809 [TEST] Screen off for 3 min 15 s
+12-27 15:54:33.809 [TEST] Map frames made: 1953, longest gap 0.2 s
+12-27 15:54:33.809 [TEST] Dash: not connected
+12-27 15:54:33.809 [TEST] Position updates: 193, longest gap 1.7 s
+12-27 15:54:33.810 [TEST] Distance moved: 2275 m
+12-27 15:54:41.181 [KEYS] screen ride
+12-27 15:54:46.567 [KEYS] screen map
+12-27 15:54:59.557 [FUEL] 50 stations
+12-27 15:55:03.485 [RIDE] screenOff=false frames=2979 dash=false fixAge=1448ms accuracy=5.0m speed=0km/h zoom=16.4 tiles=0/0 failed, 136 offline
+12-27 15:55:07.656 [NAV] done
+12-27 15:55:17.333 [KEYS] listening, volume 5 of 15
+12-27 15:55:22.745 [KEYS] volume 5 to 6, up
+12-27 15:55:25.927 [KEYS] volume 5 to 4, down
+12-27 15:55:28.976 [KEYS] media key 85 action 0
+12-27 15:55:28.979 [KEYS] screen ride
+12-27 15:55:28.980 [KEYS] media key 85 action 1
+12-27 15:55:33.093 [KEYS] stopped listening
+12-27 15:55:33.500 [RIDE] screenOff=false frames=3276 dash=false fixAge=553ms accuracy=5.0m speed=0km/h zoom=16.4 tiles=0/0 failed, 136 offline
+12-27 15:55:56.198 [SHARE] exact=true matches=1
+12-27 15:56:02.322 [DEST] set
+12-27 15:56:02.921 [NAV] route ready: 2.1 km, 10 steps, 7 min
+12-27 15:56:03.513 [RIDE] screenOff=false frames=3574 dash=false fixAge=452ms accuracy=5.0m speed=0km/h zoom=16.4 tiles=0/0 failed, 136 offline
+12-27 15:56:14.761 [FUEL] 50 stations
+12-27 15:56:26.360 [DEST] set
+12-27 15:56:26.569 [NAV] route ready: 1.5 km, 5 steps, 5 min
+12-27 15:56:33.536 [RIDE] screenOff=false frames=3868 dash=false fixAge=334ms accuracy=5.0m speed=0km/h zoom=16.4 tiles=0/0 failed, 136 offline
+12-27 15:56:38.931 [TRIP] saved
+12-27 15:56:38.971 [VIDEO] stopped
+12-27 15:56:38.990 [RIDE] stopped
+12-27 15:56:54.196 [TILES] mobile data ready
+12-27 15:56:54.198 [MAP] using the offline map
+12-27 15:59:13.545 [BACKUP] 57344 bytes, same after restore: true, wrong file refused: true
+12-27 15:59:16.577 [MAP] dash map: OWN, Google authorized: false
+12-27 15:59:16.581 [TILES] mobile data ready
+12-27 15:59:16.584 [MAP] using the offline map
+12-27 15:59:16.592 [GPS] using fused
+12-27 15:59:16.612 [VIDEO] started 800x384 at 10 fps
+12-27 15:59:16.612 [RIDE] started dash=false auto=true
+12-27 15:59:18.925 [NAV] route ready: 1.5 km, 5 steps, 5 min
+12-27 15:59:46.631 [RIDE] screenOff=false frames=4220 dash=false fixAge=753ms accuracy=5.0m speed=0km/h zoom=16.8 tiles=0/0 failed, 42 offline
