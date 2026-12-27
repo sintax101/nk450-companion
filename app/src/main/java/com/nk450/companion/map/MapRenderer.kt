@@ -79,7 +79,8 @@ class MapRenderer(private val tiles: TileStore) {
             pose.copy(at = go.onRoute, bearing = go.bearing) else pose
         val (at, heading) = camera.view(shown, nowMs)
         val rotation = if (s.headingUp) -heading.toFloat() else 0f
-        val px = w / 2f
+        // With the turn panel at the top left, the arrow sits further right so the road ahead stays visible.
+        val px = if (go != null && w > h) w * 0.64f else w / 2f
         val py = if (s.headingUp) h * 0.68f else h * 0.5f
         val toGo = s.destination?.let { MapMath.distance(at, it) }
         // The destination should fit between the arrow and the edge of the picture.
@@ -220,7 +221,9 @@ class MapRenderer(private val tiles: TileStore) {
         val street = when {
             go.arrived -> "Destination"
             go.next.street.isEmpty() -> Navigator.words(go.next)
-            else -> "${Navigator.words(go.next)}, ${go.next.street}"
+            // The arrow already shows the direction, so the space goes to the street name.
+            go.next.type == 26 -> "${Navigator.words(go.next)}, ${go.next.street}"
+            else -> go.next.street
         }
         text.textSize = 7.5f * u
         c.drawText(shorten(street, room), x, 34 * u, text)
