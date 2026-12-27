@@ -9,7 +9,8 @@ tap() { # tap the first element whose text contains $1
     pos=$(python3 - "$1" <<'P'
 import re,sys
 for n in re.findall(r'<node [^>]*>', open('out/ui.xml',encoding='utf-8').read()):
-    if sys.argv[1] in (re.search(r' text="([^"]*)"',n) or [0,''])[1]:
+    t = (re.search(r' text="([^"]*)"',n) or [0,''])[1]
+    if (t == sys.argv[1][1:]) if sys.argv[1][0] == "=" else (sys.argv[1] in t):
         a,b,c,d=map(int,re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',n).groups()); print((a+c)//2,(b+d)//2); break
 P
 )
@@ -34,7 +35,7 @@ adb exec-out screencap -p > out/1-shared-name.png
 tap "Cancel"
 adb shell "am start -n $PKG/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://maps.google.com/?q=14.6905,120.5452'"
 sleep 4
-tap "Navigate"
+tap "=Navigate"
 sleep 8
 adb exec-out screencap -p > out/2-route.png
 touch /tmp/go
