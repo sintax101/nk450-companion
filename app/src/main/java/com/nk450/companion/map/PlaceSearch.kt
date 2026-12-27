@@ -14,7 +14,17 @@ data class Place(val name: String, val detail: String, val at: LatLon)
 object PlaceSearch {
     fun find(query: String, near: LatLon?, open: (URL) -> URLConnection): List<Place> {
         val bias = near?.let { "&lat=${it.lat}&lon=${it.lon}" }.orEmpty()
-        val c = open(URL("https://photon.komoot.io/api/?limit=8&lang=en&q=${URLEncoder.encode(query, "UTF-8")}$bias")) as HttpURLConnection
+        return ask("api/?limit=8&lang=en&q=${URLEncoder.encode(query, "UTF-8")}$bias", open)
+    }
+
+    /** Short name of a position for the trip list, such as "Capitol Drive, Balanga". */
+    fun nameOf(at: LatLon, open: (URL) -> URLConnection): String {
+        val p = ask("reverse?limit=1&lang=en&lat=${at.lat}&lon=${at.lon}", open).firstOrNull() ?: return "Unnamed road"
+        return (listOf(p.name) + p.detail.split(", ").filter { it.isNotEmpty() }.takeLast(3).take(1)).distinct().joinToString(", ")
+    }
+
+    private fun ask(path: String, open: (URL) -> URLConnection): List<Place> {
+        val c = open(URL("https://photon.komoot.io/$path")) as HttpURLConnection
         try {
             c.connectTimeout = 10_000; c.readTimeout = 10_000
             c.setRequestProperty("User-Agent", TileStore.USER_AGENT)

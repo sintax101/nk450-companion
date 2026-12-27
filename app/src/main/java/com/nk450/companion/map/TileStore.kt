@@ -94,7 +94,7 @@ class TileStore(context: Context, private val log: (String) -> Unit) {
     }
 
     companion object {
-        const val USER_AGENT = "NK450Companion/0.3 (personal project; github.com/sintax101/nk450-companion)"
+        const val USER_AGENT = "NK450Companion/0.4 (personal project; github.com/sintax101/nk450-companion)"
         private const val MAX_AGE_MS = 14L * 24 * 3600 * 1000
     }
 }

@@ -29,6 +29,8 @@ data class MapState(
     val progress: Progress? = null,
     /** Short message such as "Finding route". */
     val note: String? = null,
+    /** A warning that must stand out, such as low fuel. */
+    val warning: String? = null,
 )
 
 /** Draws the map onto any Canvas. No View, window or display is involved. */
@@ -70,6 +72,13 @@ class MapRenderer(private val tiles: TileStore) {
         }
         if (s.progress != null) drawGuidance(c, w, h, s, s.progress) else drawOverlay(c, w, h, s)
         drawCredit(c, w, h)
+        s.warning?.let { warn ->
+            val u = h / 100f
+            text.color = Color.WHITE; text.textAlign = Paint.Align.RIGHT; text.textSize = 7 * u
+            fill.color = Color.rgb(200, 70, 0)
+            box.set(w - text.measureText(warn) - 7 * u, 16 * u, w - 3 * u, 27 * u); c.drawRoundRect(box, 3 * u, 3 * u, fill)
+            c.drawText(warn, w - 5 * u, 24 * u, text)
+        }
     }
 
     private fun drawMap(c: Canvas, w: Int, h: Int, s: MapState, pose: Pose, nowMs: Long) {

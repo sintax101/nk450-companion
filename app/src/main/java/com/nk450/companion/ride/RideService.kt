@@ -20,6 +20,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.location.LocationRequest
 import android.net.wifi.WifiManager
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
@@ -33,6 +34,8 @@ import com.nk450.companion.dash.BikeWifiP2p
 import com.nk450.companion.dash.DashServer
 import com.nk450.companion.dash.FrameSource
 import com.nk450.companion.dash.QrData
+import com.nk450.companion.data.Fuel
+import com.nk450.companion.data.RideDb
 import com.nk450.companion.map.DashVideo
 import com.nk450.companion.map.LatLon
 import com.nk450.companion.map.MapMath
@@ -74,6 +77,14 @@ class RideService : Service(), FrameSource {
     private var nextTry = 0L
     private var arrivedAt = 0L
     val report = ScreenOffReport()
+    private lateinit var db: RideDb
+    private lateinit var trips: TripRecorder
+    /** True when this ride was started for the dash, so it keeps looking for it. */
+    @Volatile var wantsDash = false
+        private set
+    private var activeAt = 0L
+    @Volatile private var rangeKm: Double? = null
+    val tripMeters get() = if (trips.recording) trips.meters else null
 
     private val gps = LocationListener { onLocation(it) }
     private val screen = object : BroadcastReceiver() {
@@ -95,6 +106,10 @@ class RideService : Service(), FrameSource {
         handler = Handler(worker.looper)
         tiles = TileStore(this, AppLog::log)
         renderer = MapRenderer(tiles)
+        db = RideDb.get(this)
+        db.tidy()
+        val power = getSystemService(BatteryManager::class.java)
+        trips = TripRecorder(db, { power.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) }, { power.isCharging }, ::dashConnected)
         wifi = BikeWifi(this, AppLog::log)
         server = DashServer(this, this, AppLog::log) { status = it }
         locations = getSystemService(LocationManager::class.java)
@@ -105,7 +120,11 @@ class RideService : Service(), FrameSource {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null || intent.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
-        startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        try {
+            startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        } catch (e: SecurityException) {
+            AppLog.log("[RIDE] Android refused to start: ${e.message}"); stopSelf(); return START_NOT_STICKY
+        }
         holdLocks()
         pose = null; track = emptyList(); restarts = 0
         val now = SystemClock.elapsedRealtime()
@@ -117,12 +136,14 @@ class RideService : Service(), FrameSource {
         startGps()
         startVideo(canvas.first, canvas.second)
         val qr = intent.getStringExtra(EXTRA_QR)?.let(QrData::parse)
+        wantsDash = qr != null
+        activeAt = now
         if (qr != null) connect(qr) else {
             disconnect()
             status = "Running on the phone, dash not connected"
         }
         handler.postDelayed(watchdog, 2_000)
-        AppLog.log("[RIDE] started dash=${qr != null}")
+        AppLog.log("[RIDE] started dash=${qr != null} auto=${intent.getBooleanExtra(EXTRA_AUTO, false)}")
         return START_NOT_STICKY
     }
 
@@ -163,7 +184,7 @@ class RideService : Service(), FrameSource {
     private fun state(now: Long): MapState {
         val p = pose
         return MapState(p, track, headingUp, destination?.at, p != null && now - p.timeMs > 5_000,
-            navigator?.route, progress, routeNote)
+            navigator?.route, progress, routeNote, rangeKm?.takeIf { it < LOW_FUEL_KM }?.let { "FUEL ~${it.toInt()} km" })
     }
 
     override fun onCanvas(width: Int, height: Int) {
@@ -198,11 +219,32 @@ class RideService : Service(), FrameSource {
                 lastDrawn = SystemClock.elapsedRealtime()
             }
             findRouteIfNeeded()
+            housekeeping()
             if (++ticks % 15 == 0) AppLog.log("[RIDE] screenOff=${report.screenIsOff} frames=$frames dash=${dashConnected()} " +
                 "fixAge=${pose?.let { SystemClock.elapsedRealtime() - it.timeMs }}ms accuracy=${pose?.accuracyM}m speed=${pose?.let { Math.round(it.speedMps * 3.6) }}km/h zoom=%.1f ".format(java.util.Locale.US, renderer.zoom) +
                 "tiles=${tiles.downloaded.get()}/${tiles.failed.get()} failed")
             handler.postDelayed(this, 2_000)
         }
+    }
+
+    /** Ends paused trips, estimates the fuel range and stops by itself when the bike has been off for a while. */
+    private fun housekeeping() {
+        if (trips.tick(System.currentTimeMillis())) tripEnded()
+        if (watchdog.ticks % 15 == 0) rangeKm = try { db.odometerKm()?.let { Fuel(db.fills()).rangeKm(it, db.tankLiters) } }
+            catch (e: android.database.SQLException) { AppLog.log("[FUEL] $e"); null }
+        val now = SystemClock.elapsedRealtime()
+        if (dashConnected() || (pose?.speedMps ?: 0.0) > 1.5) activeAt = now
+        val auto = getSharedPreferences("app", MODE_PRIVATE).getString("bikeBluetooth", null) != null
+        if (wantsDash && now - activeAt > if (auto) 10 * 60_000 else 60 * 60_000) {
+            AppLog.log("[AUTO] bike off and not moving, stopping to save battery"); stopSelf()
+        }
+    }
+
+    private fun tripEnded() {
+        AppLog.log("[TRIP] saved")
+        val p = pose ?: return
+        getSharedPreferences("app", MODE_PRIVATE).edit()
+            .putString("parked", "${p.at.lat}|${p.at.lon}|${System.currentTimeMillis()}").apply()
     }
 
     // ---- route ----
@@ -300,6 +342,9 @@ class RideService : Service(), FrameSource {
     private fun accept(p: Pose) {
         val moved = pose?.let { MapMath.distance(it.at, p.at) } ?: 0.0
         pose = p
+        val was = trips.recording
+        if (trips.fix(p, System.currentTimeMillis())) tripEnded()
+        if (!was && trips.recording) AppLog.log("[TRIP] started")
         follow(p)
         if (navigator == null) findRouteIfNeeded()
         report.fix(SystemClock.elapsedRealtime(), moved)
@@ -338,6 +383,7 @@ class RideService : Service(), FrameSource {
         unregisterReceiver(screen)
         locations.removeUpdates(gps)
         handler.removeCallbacksAndMessages(null)
+        handler.post { if (trips.finish()) tripEnded() }
         disconnect()
         synchronized(videoLock) { video?.stop(); video = null }
         routeWorker.shutdownNow()
@@ -352,6 +398,8 @@ class RideService : Service(), FrameSource {
     companion object {
         const val ACTION_STOP = "com.nk450.companion.STOP"
         const val EXTRA_QR = "qr"
+        const val EXTRA_AUTO = "auto"
+        private const val LOW_FUEL_KM = 60
         /** Read by the phone screen only. Null when nothing is running. */
         @Volatile var instance: RideService? = null
             private set

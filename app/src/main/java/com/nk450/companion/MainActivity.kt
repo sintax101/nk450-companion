@@ -4,9 +4,11 @@ package com.nk450.companion
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.bluetooth.BluetoothManager
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -15,16 +17,14 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
@@ -34,59 +34,111 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.nk450.companion.dash.QrData
+import com.nk450.companion.data.RideDb
 import com.nk450.companion.map.LatLon
 import com.nk450.companion.map.MapMath
 import com.nk450.companion.map.Place
 import com.nk450.companion.map.PlaceSearch
+import com.nk450.companion.ride.AutoStart
 import com.nk450.companion.ride.RideService
+import com.nk450.companion.ui.BikePage
+import com.nk450.companion.ui.Ink
+import com.nk450.companion.ui.Page
+import com.nk450.companion.ui.TripsPage
+import com.nk450.companion.ui.ask
+import com.nk450.companion.ui.dp
+import com.nk450.companion.ui.tabBar
+import com.nk450.companion.ui.toast
 import com.nk450.companion.nav.Navigator
 import com.nk450.companion.nav.SharedPlace
+import java.io.IOException
 import java.net.URL
 import java.util.Locale
 import kotlin.concurrent.thread
 
 /** The phone screen. It only shows state, so closing it never stops a ride. */
-@SuppressLint("SetTextI18n", "UseSwitchCompatOrMaterialCode")
+@SuppressLint("SetTextI18n")
 class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var picture: ImageView
     private lateinit var result: TextView
     private lateinit var logs: TextView
     private lateinit var goal: TextView
-    private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
+    private lateinit var body: FrameLayout
+    private lateinit var mark: (Int) -> Unit
+    private var tab = 0
+    val prefs: SharedPreferences by lazy { getSharedPreferences("app", MODE_PRIVATE) }
     private var searching = false
     private var afterPermission: (() -> Unit)? = null
 
     private val permission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (allowed(Manifest.permission.ACCESS_FINE_LOCATION)) afterPermission?.invoke()
-        else toast("Precise location is needed for the map and for joining the dash Wi-Fi")
-        afterPermission = null
+        val next = afterPermission; afterPermission = null
+        next?.invoke()
+    }
+    private val saveBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) toast(try {
+            contentResolver.openOutputStream(uri, "wt")?.use { RideDb.get(this).backup(it) } ?: throw IOException("no access")
+            "Backup saved"
+        } catch (e: IOException) { AppLog.log("[BACKUP] $e"); "The backup could not be saved" })
+    }
+    private val openBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) toast(try {
+            val n = contentResolver.openInputStream(uri)?.use { RideDb.restore(this, it) } ?: throw IOException("no access")
+            "Restored $n trips"
+        } catch (e: IOException) { AppLog.log("[BACKUP] $e"); "That file is not a backup from this app" })
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val pad = dp(16)
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
-        fun label(size: Float, color: Int = Color.WHITE) = TextView(this).apply {
-            textSize = size; setTextColor(color); setPadding(0, dp(6), 0, dp(6)); col.addView(this)
+        RideService.headingUp = prefs.getBoolean("headingUp", true)
+        if (prefs.getBoolean("avoid", false) != RideService.avoidExpressways) RideService.avoidExpressways(prefs.getBoolean("avoid", false))
+        body = FrameLayout(this)
+        val (bar, marker) = tabBar(listOf("Ride", "Trips", "Bike", "Setup"), ::show)
+        mark = marker
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ink.back) }
+        root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(bar)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
+            v.setPadding(b.left, b.top, b.right, b.bottom); insets
         }
-        fun heading(t: String) = label(13f, Color.rgb(140, 160, 175)).apply { text = t.uppercase(); setPadding(0, dp(18), 0, dp(4)) }
-        fun button(text: String, main: Boolean = false, action: () -> Unit) = Button(this).apply {
-            this.text = text; isAllCaps = false; textSize = 17f; minHeight = dp(56); setTextColor(Color.WHITE)
-            backgroundTintList = ColorStateList.valueOf(if (main) Color.rgb(0, 100, 215) else Color.rgb(45, 58, 70))
-            setOnClickListener { action() }; col.addView(this)
+        setContentView(root)
+        ridePage = buildRide(); setupPage = buildSetup()
+        show(savedInstanceState?.getInt("tab") ?: 0)
+        prefs.getString("goal", null)?.split("|", limit = 3)?.let { (lat, lon, name) ->
+            if (RideService.destination == null) RideService.navigateTo(Place(name, "", LatLon(lat.toDouble(), lon.toDouble())))
         }
-        fun switch(text: String, on: Boolean, change: (Boolean) -> Unit) = Switch(this).apply {
-            this.text = text; textSize = 16f; setTextColor(Color.WHITE); minHeight = dp(52); isChecked = on
-            setOnCheckedChangeListener { _, v -> change(v) }; col.addView(this)
-        }
+        showDestination()
+        if (savedInstanceState == null) receive(intent)
+    }
 
-        label(24f).apply { text = "NK450 Companion"; typeface = Typeface.DEFAULT_BOLD }
-        status = label(16f, Color.rgb(37, 199, 217))
-        picture = ImageView(this).apply { adjustViewBounds = true; setBackgroundColor(Color.DKGRAY); col.addView(this) }
+    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putInt("tab", tab) }
 
+    // ---- pages ----
+
+    private lateinit var ridePage: View
+    private lateinit var setupPage: View
+
+    private fun show(i: Int) {
+        tab = i; mark(i)
+        body.removeAllViews()
+        body.addView(when (i) { 1 -> TripsPage(this).build(); 2 -> BikePage(this).build(); 3 -> setupPage; else -> ridePage })
+    }
+
+    /** Rebuilds a page after its data changed, if it is still the one on screen. */
+    fun reload(page: Any) {
+        if (isDestroyed || tab != (if (page is TripsPage) 1 else 2)) return
+        val y = (body.getChildAt(0) as? Page)?.scrollY ?: 0
+        show(tab)
+        body.getChildAt(0).post { body.getChildAt(0)?.scrollTo(0, y) }
+    }
+
+    private fun buildRide() = Page(this).apply {
+        title("NK450 Companion")
+        status = label(16f, Ink.accent)
+        picture = ImageView(this@MainActivity).apply { adjustViewBounds = true; setBackgroundColor(Color.DKGRAY); col.addView(this) }
         heading("Where to")
-        val query = EditText(this).apply {
+        val query = EditText(this@MainActivity).apply {
             hint = "Search a destination"; textSize = 17f; setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
             setSingleLine(); imeOptions = EditorInfo.IME_ACTION_SEARCH; minHeight = dp(52); col.addView(this)
             setOnEditorActionListener { _, _, _ -> search(text.toString()); true }
@@ -94,41 +146,91 @@ class MainActivity : ComponentActivity() {
         button("Search") { search(query.text.toString()) }
         goal = label(16f)
         button("Clear destination") { setDestination(null) }
-        label(13f, Color.LTGRAY).text = "Or find a place in Google Maps, tap Share and choose \"Navigate on my 450NK\"."
-
+        label(13f, Color.LTGRAY, "Or find a place in Google Maps, tap Share and choose \"Navigate on my 450NK\".")
         heading("Dash")
-        button("Connect to my dash", main = true) {
-            val saved = prefs.getString("qr", null)
-            if (saved == null) scan() else start(saved)
-        }
-        button("Scan a new dash QR") { scan() }
+        button("Connect to my dash", main = true) { connect() }
         button("Use on the phone only") { start(null) }
-        button("Stop") { stopService(Intent(this, RideService::class.java)) }
+        button("Stop") { stopService(Intent(this@MainActivity, RideService::class.java)) }
+    }
 
+    private lateinit var autoText: TextView
+
+    private fun buildSetup() = Page(this).apply {
+        title("Setup")
+        heading("Dash")
+        button("Scan a new dash QR") { scan() }
+        heading("Connect by itself")
+        autoText = label(15f, Ink.soft)
+        button("Choose my bike") { chooseBike() }
+        button("Allow the app to start by itself") { allowAutoStart() }
         heading("Options")
-        RideService.headingUp = prefs.getBoolean("headingUp", true)
         switch("Turn the map with my direction", RideService.headingUp) { RideService.headingUp = it; prefs.edit().putBoolean("headingUp", it).apply() }
-        RideService.avoidExpressways(prefs.getBoolean("avoid", false))
         switch("Avoid expressways and tolls", RideService.avoidExpressways) { RideService.avoidExpressways(it); prefs.edit().putBoolean("avoid", it).apply() }
-
+        switch("Look up place names for trips", prefs.getBoolean("names", true)) { prefs.edit().putBoolean("names", it).apply() }
+        label(13f, Ink.soft, "Trips stay on this phone. Place names are looked up by sending only the start and end position to the OpenStreetMap search service.")
+        heading("Your records")
+        button("Save a backup") { saveBackup.launch("nk450-backup.db") }
+        button("Restore a backup") {
+            if (RideService.instance != null) toast("Stop the ride first")
+            else ask("Restore a backup?", "This replaces all trips, fuel and other records on this phone.", "Choose file") { openBackup.launch(arrayOf("*/*")) }
+        }
         heading("Help and testing")
         button("Samsung battery setup") { battery() }
         button("Share log") { shareLog() }
-        label(15f).apply { text = "Last screen-off test"; typeface = Typeface.DEFAULT_BOLD }
+        label(15f, text = "Last screen-off test").typeface = Typeface.DEFAULT_BOLD
         result = label(14f)
         logs = label(10f, Color.LTGRAY).apply { typeface = Typeface.MONOSPACE }
+    }
 
-        val scroll = ScrollView(this).apply { setBackgroundColor(Color.rgb(16, 24, 32)); addView(col) }
-        ViewCompat.setOnApplyWindowInsetsListener(scroll) { v, insets ->
-            val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            v.setPadding(b.left, b.top, b.right, b.bottom); insets
+    private fun connect() {
+        val saved = prefs.getString("qr", null)
+        if (saved == null) scan() else start(saved)
+    }
+
+    fun open(intent: Intent, problem: String) {
+        try { startActivity(intent) } catch (_: ActivityNotFoundException) { toast(problem) }
+    }
+
+    // ---- connecting by itself ----
+
+    private fun showAutoStart() {
+        val name = prefs.getString("bikeName", null)
+        autoText.text = when {
+            name == null -> "Off. Pair your phone with the bike in Bluetooth settings first, then choose it here."
+            prefs.getString("qr", null) == null -> "$name is chosen. Scan the dash QR once to finish."
+            AutoStart.missing(this).isEmpty() -> "On. Starts when $name connects by Bluetooth. You may still need to open MotoPlay on the dash."
+            else -> "$name is chosen, but Android still needs:\n" + AutoStart.missing(this).joinToString("\n")
         }
-        setContentView(scroll)
-        prefs.getString("goal", null)?.split("|", limit = 3)?.let { (lat, lon, name) ->
-            if (RideService.destination == null) RideService.navigateTo(Place(name, "", LatLon(lat.toDouble(), lon.toDouble())))
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun chooseBike() {
+        if (!allowed(Manifest.permission.BLUETOOTH_CONNECT)) {
+            if (afterPermission != null) return
+            afterPermission = { if (allowed(Manifest.permission.BLUETOOTH_CONNECT)) chooseBike() else toast("Allow Nearby devices so the app can notice your bike") }
+            return permission.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT))
         }
-        showDestination()
-        if (savedInstanceState == null) receive(intent)
+        val paired = getSystemService(BluetoothManager::class.java).adapter?.bondedDevices.orEmpty().sortedByDescending { it.name.orEmpty().contains("cfmoto", true) }
+        if (paired.isEmpty()) return toast("No paired devices. Pair your phone with the bike in Bluetooth settings first.")
+        val names = paired.map { it.name ?: it.address } + "Turn off"
+        AlertDialog.Builder(this).setTitle("Which one is your bike?").setItems(names.toTypedArray()) { _, i ->
+            val d = paired.getOrNull(i)
+            prefs.edit().putString("bikeBluetooth", d?.address).putString("bikeName", d?.let { names[i] }).apply()
+            AppLog.log("[AUTO] ${if (d == null) "off" else "bike chosen"}")
+            showAutoStart()
+        }.setNegativeButton("Cancel", null).let(::only)
+    }
+
+    private fun allowAutoStart() = withPermissions {
+        when {
+            !allowed(Manifest.permission.ACCESS_BACKGROUND_LOCATION) -> {
+                afterPermission = { showAutoStart() }
+                toast("Choose \"Allow all the time\"")
+                permission.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+            }
+            AutoStart.missing(this).isNotEmpty() -> battery()
+            else -> toast("Everything is allowed")
+        }
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); receive(intent) }
@@ -138,6 +240,7 @@ class MainActivity : ComponentActivity() {
     private fun receive(intent: Intent?) {
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val text = when (intent.action) {
+            ACTION_CONNECT -> return connect()
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
             Intent.ACTION_VIEW -> intent.dataString
             else -> return
@@ -186,15 +289,16 @@ class MainActivity : ComponentActivity() {
             val service = RideService.instance
             status.text = RideService.status
             showDestination()
+            if (tab == 3) showAutoStart()
             picture.visibility = if (service == null) View.GONE else View.VISIBLE
             service?.picture()?.let(picture::setImageBitmap)
             service?.report?.lastResult?.let { prefs.edit().putString("result", it).apply() }
             result.text = prefs.getString("result", null) ?: "None yet. Start the map, lock the phone for a minute, then unlock it."
-            logs.text = AppLog.tail(40)
+            if (tab == 3) logs.text = AppLog.tail(40)
             picture.postDelayed(this, 700)
         }
     }
-    override fun onResume() { super.onResume(); refresh.run() }
+    override fun onResume() { super.onResume(); refresh.run(); if (tab == 1 || tab == 2) show(tab) }
     override fun onPause() { picture.removeCallbacks(refresh); super.onPause() }
 
     private fun start(qr: String?) = withPermissions {
@@ -237,6 +341,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() { question?.dismiss(); super.onDestroy() }
 
     private fun setDestination(p: Place?) {
+        if (p != null) show(0)
         RideService.navigateTo(p)
         prefs.edit().putString("goal", p?.let { "${it.at.lat}|${it.at.lon}|${it.name}" }).apply()
         AppLog.log("[DEST] ${if (p == null) "cleared" else "set"}")
@@ -271,7 +376,13 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT >= 33) { add(Manifest.permission.POST_NOTIFICATIONS); add(Manifest.permission.NEARBY_WIFI_DEVICES) }
         }
         if (allowed(Manifest.permission.ACCESS_FINE_LOCATION) && (Build.VERSION.SDK_INT < 33 || allowed(Manifest.permission.NEARBY_WIFI_DEVICES))) action()
-        else { afterPermission = action; permission.launch(wanted.toTypedArray()) }
+        else {
+            afterPermission = {
+                if (allowed(Manifest.permission.ACCESS_FINE_LOCATION)) action()
+                else toast("Precise location is needed for the map and for joining the dash Wi-Fi")
+            }
+            permission.launch(wanted.toTypedArray())
+        }
     }
 
     private fun battery() {
@@ -288,6 +399,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun allowed(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    companion object { const val ACTION_CONNECT = "com.nk450.companion.CONNECT" }
 }

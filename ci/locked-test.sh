@@ -46,8 +46,25 @@ adb shell dumpsys power | grep "mWakefulness=" | tee -a out/power-while-locked.t
 sleep 4
 adb shell input keyevent KEYCODE_WAKEUP; sleep 1; adb shell wm dismiss-keyguard; sleep 4
 adb exec-out screencap -p > out/4-arrived.png
+tap "=Stop"; sleep 3
+tap "=Trips"; sleep 8; adb exec-out screencap -p > out/5-trips.png
+tap "riding"; tap " min riding"; sleep 8; adb exec-out screencap -p > out/6-trip.png
+adb shell input keyevent KEYCODE_BACK; sleep 1
+fill() { # odometer, liters, price
+  tap "=Add a fill-up"; sleep 2
+  adb shell input keyevent KEYCODE_MOVE_END; for _ in 1 2 3 4 5 6; do adb shell input keyevent KEYCODE_DEL; done
+  adb shell input text $1; adb shell input keyevent KEYCODE_TAB; adb shell input text $2; adb shell input keyevent KEYCODE_TAB; adb shell input text $3
+  tap "=Save"; sleep 2
+}
+tap "=Bike"; sleep 2; fill 5000 11 650; fill 5250 10 600; adb exec-out screencap -p > out/7-bike.png
+tap "=Setup"; sleep 2; adb exec-out screencap -p > out/8-setup.png
+# The bike switches on while the app is closed and the phone is locked.
+adb shell pm grant $PKG android.permission.ACCESS_BACKGROUND_LOCATION
+adb shell dumpsys deviceidle whitelist +$PKG >/dev/null
+adb shell input keyevent KEYCODE_HOME; sleep 2; adb shell input keyevent KEYCODE_SLEEP; sleep 90
+adb shell am broadcast -n $PKG/.TestBikeReceiver >/dev/null; sleep 40
 adb shell run-as $PKG cat files/logs/nk450-log.txt > out/app-log.txt
 adb logcat -d -b crash > out/crash.txt
 kill $GPS
-cat out/drive.txt; grep -E "\[(TEST|NAV|SHARE)\]" out/app-log.txt
-grep -q "\[NAV\] arrived" out/app-log.txt
+cat out/drive.txt; grep -E "\[(TEST|NAV|SHARE|TRIP|AUTO|RIDE)\]" out/app-log.txt
+grep -q "\[NAV\] arrived" out/app-log.txt && grep -q "auto=true" out/app-log.txt
