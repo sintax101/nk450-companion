@@ -10,6 +10,9 @@ android {
         targetSdk = 36
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0.6.0"
+        // Stays false until Google has authorized its map on the motorcycle's dash in writing.
+        // See docs/google-maps-tft.md. Nothing in the app can change it while running.
+        buildConfigField("boolean", "GOOGLE_MAPS_TFT_AUTHORIZED", "false")
     }
     // The signing key is never in this repository. With a key, each new APK installs over the last one.
     // Without a key, Android's own debug key for this computer is used.
@@ -25,6 +28,7 @@ android {
         }
         buildTypes { debug { signingConfig = signingConfigs.getByName("own") } }
     }
+    buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

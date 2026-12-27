@@ -42,12 +42,12 @@ data class MapState(
 data class RideNumbers(val tripMeters: Double, val rangeKm: Double?, val battery: Int)
 
 /** Draws the map onto any Canvas. No View, window or display is involved. */
-class MapRenderer(private val tiles: TileStore) {
+class MapRenderer(private val tiles: TileStore) : DashMap {
     private val camera = Camera()
     private val autoZoom = AutoZoom()
     private var tileZoom: Int? = null
     /** Current zoom, for the log. */
-    @Volatile var zoom = 0.0
+    @Volatile override var zoom = 0.0
         private set
     private val tilePaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val clock = SimpleDateFormat("HH:mm", Locale.US)
@@ -79,7 +79,7 @@ class MapRenderer(private val tiles: TileStore) {
     private val path = Path()
     private val box = RectF()
 
-    fun draw(c: Canvas, w: Int, h: Int, s: MapState, nowMs: Long) {
+    override fun draw(c: Canvas, w: Int, h: Int, s: MapState, nowMs: Long) {
         night = s.night; tiles.night = s.night
         c.drawColor(if (night) Color.rgb(27, 35, 44) else Color.rgb(226, 224, 218))
         val pose = s.pose

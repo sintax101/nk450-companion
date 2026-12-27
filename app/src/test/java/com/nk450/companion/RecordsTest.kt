@@ -111,4 +111,16 @@ class RecordsTest {
         for (i in 1..100) { r.fix(pose(MapMath.move(home, 0.0, i * 10.0), if (i == 50) 45.0 else 10.0), t); t += 1000 }
         r.finish(); assertEquals(10.0, m.max, 0.01)
     }
+
+    @Test fun googleMapStaysOffTheDash() {
+        val own = com.nk450.companion.map.DashMapKind.OWN; val google = com.nk450.companion.map.DashMapKind.GOOGLE
+        val maps = com.nk450.companion.map.DashMaps
+        assertFalse(BuildConfig.GOOGLE_MAPS_TFT_AUTHORIZED)
+        assertEquals("nothing is implemented", setOf(own), maps.IMPLEMENTED)
+        assertEquals(own, maps.choose(google, authorized = false))
+        assertEquals("the flag alone changes nothing", own, maps.choose(google, authorized = true))
+        assertEquals("an implementation alone changes nothing", own, maps.choose(google, authorized = false, implemented = setOf(own, google)))
+        assertEquals(google, maps.choose(google, authorized = true, implemented = setOf(own, google)))
+        assertEquals(own, maps.choose(own, authorized = true, implemented = setOf(own, google)))
+    }
 }

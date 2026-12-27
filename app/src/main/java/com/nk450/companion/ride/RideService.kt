@@ -27,6 +27,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import com.nk450.companion.AppLog
+import com.nk450.companion.BuildConfig
 import com.nk450.companion.MainActivity
 import com.nk450.companion.R
 import com.nk450.companion.dash.BikeWifi
@@ -40,6 +41,9 @@ import com.nk450.companion.data.Upkeep
 import com.nk450.companion.map.DashVideo
 import com.nk450.companion.map.LatLon
 import com.nk450.companion.map.MapMath
+import com.nk450.companion.map.DashMap
+import com.nk450.companion.map.DashMapKind
+import com.nk450.companion.map.DashMaps
 import com.nk450.companion.map.MapRenderer
 import com.nk450.companion.map.MapState
 import com.nk450.companion.map.Place
@@ -57,7 +61,7 @@ class RideService : Service(), FrameSource {
     private lateinit var worker: HandlerThread
     private lateinit var handler: Handler
     private lateinit var tiles: TileStore
-    private lateinit var renderer: MapRenderer
+    private lateinit var renderer: DashMap
     private lateinit var wifi: BikeWifi
     private lateinit var server: DashServer
     private lateinit var locations: LocationManager
@@ -108,7 +112,12 @@ class RideService : Service(), FrameSource {
         worker = HandlerThread("ride").apply { start() }
         handler = Handler(worker.looper)
         tiles = TileStore(this, AppLog::log)
-        renderer = MapRenderer(tiles)
+        val kind = DashMaps.choose(DashMapKind.OWN, BuildConfig.GOOGLE_MAPS_TFT_AUTHORIZED)
+        renderer = when (kind) {
+            DashMapKind.OWN -> MapRenderer(tiles)
+            DashMapKind.GOOGLE -> error("Google Maps for the dash is not implemented")
+        }
+        AppLog.log("[MAP] dash map: $kind, Google authorized: ${BuildConfig.GOOGLE_MAPS_TFT_AUTHORIZED}")
         db = RideDb.get(this)
         db.tidy()
         loadGoal(this)
