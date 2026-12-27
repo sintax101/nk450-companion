@@ -42,7 +42,8 @@ class TripRecorder(private val log: TripLog, private val battery: () -> Int, pri
             quick = 0
             trip = log.begin(now, battery()); meters = 0.0; movingMs = 0; maxMps = 0.0; charged = false; withDash = false; savedAt = now; movedAt = now
             val from = last?.takeIf { now - lastTime < 30_000 } ?: p.at
-            last = from; lastTime = now; lastSaved = from
+            if (from !== last) lastTime = now
+            last = from; lastSaved = from
             log.point(trip, now, from, 0.0)
         }
         val from = last ?: p.at
@@ -69,7 +70,7 @@ class TripRecorder(private val log: TripLog, private val battery: () -> Int, pri
         if (!recording) return false
         val keep = meters >= MIN_TRIP_M
         if (keep) save(movedAt) else log.delete(trip)
-        trip = 0; quick = 0; meters = 0.0
+        trip = 0; quick = 0; meters = 0.0; last = null
         return keep
     }
 
