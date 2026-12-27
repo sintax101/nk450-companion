@@ -8,6 +8,9 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import com.nk450.companion.nav.Navigator
+import com.nk450.companion.nav.Progress
+import com.nk450.companion.nav.Route
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -22,6 +25,10 @@ data class MapState(
     val headingUp: Boolean,
     val destination: LatLon?,
     val gpsStale: Boolean,
+    val route: Route? = null,
+    val progress: Progress? = null,
+    /** Short message such as "Finding route". */
+    val note: String? = null,
 )
 
 /** Draws the map onto any Canvas. No View, window or display is involved. */
@@ -39,6 +46,12 @@ class MapRenderer(private val tiles: TileStore) {
         strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
     }
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(215, 40, 50); style = Paint.Style.STROKE }
+    private val routePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
+    }
+    private val turnPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE; style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND
+    }
     private val source = Rect()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; isFakeBoldText = true }
@@ -55,17 +68,24 @@ class MapRenderer(private val tiles: TileStore) {
         } else {
             drawMap(c, w, h, s, pose, nowMs)
         }
-        drawOverlay(c, w, h, s)
+        if (s.progress != null) drawGuidance(c, w, h, s, s.progress) else drawOverlay(c, w, h, s)
+        drawCredit(c, w, h)
     }
 
     private fun drawMap(c: Canvas, w: Int, h: Int, s: MapState, pose: Pose, nowMs: Long) {
-        val (at, heading) = camera.view(pose, nowMs)
+        val go = s.progress
+        // On the route the arrow follows the road instead of small GPS errors.
+        val shown = if (go != null && go.offMeters < 25 && !go.arrived)
+            pose.copy(at = go.onRoute, bearing = go.bearing) else pose
+        val (at, heading) = camera.view(shown, nowMs)
         val rotation = if (s.headingUp) -heading.toFloat() else 0f
         val px = w / 2f
         val py = if (s.headingUp) h * 0.68f else h * 0.5f
         val toGo = s.destination?.let { MapMath.distance(at, it) }
         // The destination should fit between the arrow and the edge of the picture.
-        val target = AutoZoom.target(pose.speedMps * 3.6, toGo, (if (s.headingUp) py else h * 0.5f) * 0.8, at.lat)
+        val ahead = (if (go != null) h * 0.4f else if (s.headingUp) py else h * 0.5f) * 0.8
+        val target = if (go != null) AutoZoom.onRoute(pose.speedMps * 3.6, go.toTurn, go.metersLeft, ahead, at.lat)
+            else AutoZoom.target(pose.speedMps * 3.6, toGo, ahead, at.lat)
         zoom = autoZoom.next(target, nowMs)
         val z = AutoZoom.tileLevel(tileZoom, zoom).also { tileZoom = it }
         val scale = Math.pow(2.0, zoom - z).toFloat()
@@ -87,7 +107,25 @@ class MapRenderer(private val tiles: TileStore) {
                 drawTile(c, z, Math.floorMod(tx, limit), ty, left, top)
             }
         }
-        if (s.track.size > 1) {
+        if (s.route != null && go != null) {
+            // Only the next few kilometres can be on screen.
+            path.rewind()
+            path.moveTo((MapMath.worldX(go.onRoute.lon, z) - x0).toFloat(), (MapMath.worldY(go.onRoute.lat, z) - y0).toFloat())
+            val end = s.route.along[go.segment] + 8_000
+            for (i in go.segment + 1 until s.route.points.size) {
+                val p = s.route.points[i]
+                path.lineTo((MapMath.worldX(p.lon, z) - x0).toFloat(), (MapMath.worldY(p.lat, z) - y0).toFloat())
+                if (s.route.along[i] > end) break
+            }
+            routePaint.color = Color.rgb(12, 60, 140); routePaint.strokeWidth = 16f / scale; c.drawPath(path, routePaint)
+            routePaint.color = Color.rgb(40, 130, 255); routePaint.strokeWidth = 11f / scale; c.drawPath(path, routePaint)
+            if (!go.arrived) {
+                val t = s.route.points[go.next.begin]
+                val x = (MapMath.worldX(t.lon, z) - x0).toFloat(); val y = (MapMath.worldY(t.lat, z) - y0).toFloat()
+                fill.color = Color.rgb(12, 60, 140); c.drawCircle(x, y, 11f / scale, fill)
+                fill.color = Color.WHITE; c.drawCircle(x, y, 7f / scale, fill)
+            }
+        } else if (s.track.size > 1) {
             path.rewind()
             s.track.forEachIndexed { i, p ->
                 val x = (MapMath.worldX(p.lon, z) - x0).toFloat(); val y = (MapMath.worldY(p.lat, z) - y0).toFloat()
@@ -101,7 +139,7 @@ class MapRenderer(private val tiles: TileStore) {
             val x = (MapMath.worldX(d.lon, z) - x0).toFloat(); val y = (MapMath.worldY(d.lat, z) - y0).toFloat()
             linePaint.strokeWidth = 4f / scale
             linePaint.pathEffect = DashPathEffect(floatArrayOf(14f / scale, 10f / scale), 0f)
-            c.drawLine(0f, 0f, x, y, linePaint)
+            if (go == null) c.drawLine(0f, 0f, x, y, linePaint)
             fill.color = Color.WHITE; c.drawCircle(x, y, 15f / scale, fill)
             fill.color = Color.rgb(215, 40, 50); c.drawCircle(x, y, 11f / scale, fill)
         }
@@ -158,14 +196,118 @@ class MapRenderer(private val tiles: TileStore) {
         if (pose != null && s.destination != null) {
             val m = MapMath.distance(pose.at, s.destination)
             val far = if (m < 1_000) "${(m / 10).toInt() * 10} m" else String.format(Locale.US, "%.1f km", m / 1000)
-            val goal = "$far straight line"
+            val goal = s.note ?: "$far straight line"
             text.textAlign = Paint.Align.LEFT; text.textSize = 7 * u
             box.set(3 * u, h - 14 * u, text.measureText(goal) + 9 * u, h - 3 * u); c.drawRoundRect(box, 3 * u, 3 * u, fill)
             c.drawText(goal, 6 * u, h - 6 * u, text)
             text.textAlign = Paint.Align.RIGHT
         }
 
-        // Required by the OpenStreetMap licence.
+    }
+
+    /** Turn panel at the top left, speed at the bottom left, time and distance left beside it. */
+    private fun drawGuidance(c: Canvas, w: Int, h: Int, s: MapState, go: Progress) {
+        val u = h / 100f
+        val dark = Color.argb(225, 16, 24, 32)
+        val panelW = minOf(104 * u, w * 0.62f)
+        fill.color = if (go.arrived) Color.rgb(20, 120, 60) else if (go.toTurn < 120) Color.rgb(0, 90, 200) else dark
+        box.set(3 * u, 3 * u, 3 * u + panelW, 39 * u); c.drawRoundRect(box, 3 * u, 3 * u, fill)
+        drawTurn(c, 21 * u, 21 * u, 13 * u, go)
+        text.color = Color.WHITE; text.textAlign = Paint.Align.LEFT
+        val x = 39 * u; val room = panelW - 39 * u
+        val main = if (go.arrived) "Arrived" else Navigator.distance(go.toTurn)
+        text.textSize = fit(main, 19 * u, room); c.drawText(main, x, 22 * u, text)
+        val street = when {
+            go.arrived -> "Destination"
+            go.next.street.isEmpty() -> Navigator.words(go.next)
+            else -> "${Navigator.words(go.next)}, ${go.next.street}"
+        }
+        text.textSize = 7.5f * u
+        c.drawText(shorten(street, room), x, 34 * u, text)
+
+        fill.color = dark
+        box.set(3 * u, h - 31 * u, 37 * u, h - 3 * u); c.drawRoundRect(box, 3 * u, 3 * u, fill)
+        val speed = s.pose?.takeIf { !s.gpsStale }?.let { Math.round(it.speedMps * 3.6).toString() } ?: "--"
+        text.textSize = 18 * u; c.drawText(speed, 6 * u, h - 14 * u, text)
+        text.textSize = 5.5f * u; c.drawText(if (s.gpsStale) "NO GPS" else "km/h  GPS", 6 * u, h - 6 * u, text)
+
+        val eta = clock.format(Date(System.currentTimeMillis() + (go.secondsLeft * 1000).toLong()))
+        val left = s.note ?: "${Navigator.duration(go.secondsLeft)}  ${Navigator.distance(go.metersLeft)}  at $eta"
+        if (!go.arrived) {
+            text.textSize = 7.5f * u
+            box.set(40 * u, h - 20 * u, 46 * u + text.measureText(left), h - 8.5f * u); c.drawRoundRect(box, 3 * u, 3 * u, fill)
+            c.drawText(left, 43 * u, h - 11.7f * u, text)
+        }
+        val now = clock.format(Date())
+        text.textSize = 7 * u; text.textAlign = Paint.Align.RIGHT
+        box.set(w - text.measureText(now) - 7 * u, 3 * u, w - 3 * u, 14 * u); c.drawRoundRect(box, 3 * u, 3 * u, fill)
+        c.drawText(now, w - 5 * u, 11 * u, text)
+    }
+
+    private fun fit(s: String, size: Float, room: Float): Float {
+        text.textSize = size
+        val wide = text.measureText(s)
+        return if (wide > room) size * room / wide else size
+    }
+
+    private fun shorten(s: String, room: Float): String {
+        if (text.measureText(s) <= room) return s
+        val n = text.breakText(s, true, room - text.measureText("..."), null)
+        return s.take(n).trimEnd() + "..."
+    }
+
+    private fun drawTurn(c: Canvas, cx: Float, cy: Float, r: Float, go: Progress) {
+        val m = go.next
+        turnPaint.strokeWidth = r * 0.34f
+        fill.color = Color.WHITE
+        c.save(); c.translate(cx, cy)
+        when {
+            go.arrived || m.type in 4..6 -> {
+                c.drawCircle(0f, -r * 0.25f, r * 0.62f, fill)
+                path.rewind(); path.moveTo(-r * 0.5f, 0.1f * r); path.lineTo(r * 0.5f, 0.1f * r); path.lineTo(0f, r); path.close(); c.drawPath(path, fill)
+                fill.color = Color.rgb(215, 40, 50); c.drawCircle(0f, -r * 0.25f, r * 0.26f, fill)
+            }
+            m.type == 26 -> {
+                c.drawCircle(0f, 0f, r * 0.7f, turnPaint)
+                text.textAlign = Paint.Align.CENTER; text.textSize = r * 0.8f; text.color = Color.WHITE
+                if (m.exit > 0) c.drawText(m.exit.toString(), 0f, r * 0.29f, text)
+            }
+            else -> {
+                val angle = Navigator.angle(m.type)
+                val side = if (angle < 0) -1f else 1f
+                path.rewind()
+                if (kotlin.math.abs(angle) == 180) {
+                    path.moveTo(-side * r * 0.45f, r); path.lineTo(-side * r * 0.45f, -r * 0.2f)
+                    box.set(-r * 0.45f, -r * 0.65f, r * 0.45f, r * 0.25f)
+                    path.arcTo(box, if (side > 0) 180f else 0f, side * 180f)
+                    path.lineTo(side * r * 0.45f, r * 0.25f)
+                    c.drawPath(path, turnPaint); head(c, side * r * 0.45f, r * 0.3f, 180f, r)
+                } else {
+                    val a = Math.toRadians(angle.toDouble())
+                    val bx = if (angle == 0) 0f else -side * r * 0.35f
+                    val by = if (angle == 0) 0f else -r * 0.1f
+                    val len = r * 0.72f
+                    val ex = bx + (Math.sin(a) * len).toFloat(); val ey = by - (Math.cos(a) * len).toFloat()
+                    path.moveTo(bx, r); path.lineTo(bx, by); path.lineTo(ex, ey)
+                    c.drawPath(path, turnPaint); head(c, ex, ey, angle.toFloat(), r)
+                }
+            }
+        }
+        c.restore()
+        box.setEmpty()
+    }
+
+    private fun head(c: Canvas, x: Float, y: Float, angle: Float, r: Float) {
+        c.save(); c.translate(x, y); c.rotate(angle)
+        path.rewind(); path.moveTo(0f, -r * 0.55f); path.lineTo(r * 0.5f, r * 0.12f); path.lineTo(-r * 0.5f, r * 0.12f); path.close()
+        fill.color = Color.WHITE; c.drawPath(path, fill)
+        c.restore()
+    }
+
+    /** Required by the OpenStreetMap licence. */
+    private fun drawCredit(c: Canvas, w: Int, h: Int) {
+        val u = h / 100f
+        fill.color = Color.argb(215, 16, 24, 32); text.color = Color.WHITE; text.textAlign = Paint.Align.RIGHT
         val credit = "\u00a9 OpenStreetMap contributors"
         text.textSize = 4.2f * u
         box.set(w - text.measureText(credit) - 3 * u, h - 6 * u, w.toFloat(), h.toFloat()); c.drawRect(box, fill)

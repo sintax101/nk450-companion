@@ -28,6 +28,7 @@ class AutoZoom {
     companion object {
         const val MIN = 14.5
         const val MAX = 18.2
+        private const val TURN = 17.8
         private val BY_SPEED = listOf(10.0 to 17.8, 40.0 to 16.6, 60.0 to 16.1, 80.0 to 15.6, 110.0 to 15.1)
 
         fun forSpeed(kmh: Double): Double {
@@ -48,6 +49,12 @@ class AutoZoom {
                 if (fit >= speed) fit else speed - minOf(1.0, (speed - fit) * 0.25)
             }
             return zoom.coerceIn(MIN, MAX)
+        }
+
+        /** On a route: the coming turn pulls the view in, a long way to go pushes it out a little. */
+        fun onRoute(kmh: Double, toTurn: Double, metersLeft: Double, pixelsAhead: Double, lat: Double): Double {
+            val near = toFit(toTurn, pixelsAhead, lat)
+            return if (near >= forSpeed(kmh)) near.coerceIn(MIN, TURN) else target(kmh, metersLeft, pixelsAhead, lat).coerceAtMost(TURN)
         }
 
         /** Keeps the current tile level until it would look too coarse or too small. */

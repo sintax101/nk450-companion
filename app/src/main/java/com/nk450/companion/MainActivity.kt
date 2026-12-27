@@ -6,6 +6,7 @@ import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -38,10 +39,13 @@ import com.nk450.companion.map.MapMath
 import com.nk450.companion.map.Place
 import com.nk450.companion.map.PlaceSearch
 import com.nk450.companion.ride.RideService
+import com.nk450.companion.nav.Navigator
+import com.nk450.companion.nav.SharedPlace
+import java.net.URL
 import java.util.Locale
 import kotlin.concurrent.thread
 
-/** Test screen for the prototype. It only shows state, so closing it never stops a ride. */
+/** The phone screen. It only shows state, so closing it never stops a ride. */
 @SuppressLint("SetTextI18n", "UseSwitchCompatOrMaterialCode")
 class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
@@ -66,39 +70,52 @@ class MainActivity : ComponentActivity() {
         fun label(size: Float, color: Int = Color.WHITE) = TextView(this).apply {
             textSize = size; setTextColor(color); setPadding(0, dp(6), 0, dp(6)); col.addView(this)
         }
-        fun button(text: String, action: () -> Unit) = Button(this).apply {
-            this.text = text; isAllCaps = false; textSize = 17f; minHeight = dp(56)
+        fun heading(t: String) = label(13f, Color.rgb(140, 160, 175)).apply { text = t.uppercase(); setPadding(0, dp(18), 0, dp(4)) }
+        fun button(text: String, main: Boolean = false, action: () -> Unit) = Button(this).apply {
+            this.text = text; isAllCaps = false; textSize = 17f; minHeight = dp(56); setTextColor(Color.WHITE)
+            backgroundTintList = ColorStateList.valueOf(if (main) Color.rgb(0, 100, 215) else Color.rgb(45, 58, 70))
             setOnClickListener { action() }; col.addView(this)
+        }
+        fun switch(text: String, on: Boolean, change: (Boolean) -> Unit) = Switch(this).apply {
+            this.text = text; textSize = 16f; setTextColor(Color.WHITE); minHeight = dp(52); isChecked = on
+            setOnCheckedChangeListener { _, v -> change(v) }; col.addView(this)
         }
 
         label(24f).apply { text = "NK450 Companion"; typeface = Typeface.DEFAULT_BOLD }
-        label(13f, Color.LTGRAY).text = "Prototype: live map with your real location. No routes or handlebar control yet."
-        status = label(17f, Color.rgb(37, 199, 217))
+        status = label(16f, Color.rgb(37, 199, 217))
         picture = ImageView(this).apply { adjustViewBounds = true; setBackgroundColor(Color.DKGRAY); col.addView(this) }
+
+        heading("Where to")
         val query = EditText(this).apply {
             hint = "Search a destination"; textSize = 17f; setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
             setSingleLine(); imeOptions = EditorInfo.IME_ACTION_SEARCH; minHeight = dp(52); col.addView(this)
             setOnEditorActionListener { _, _, _ -> search(text.toString()); true }
         }
         button("Search") { search(query.text.toString()) }
-        goal = label(15f)
+        goal = label(16f)
         button("Clear destination") { setDestination(null) }
-        Switch(this).apply {
-            text = "Turn the map with my direction"; textSize = 16f; setTextColor(Color.WHITE); minHeight = dp(52)
-            isChecked = RideService.headingUp
-            setOnCheckedChangeListener { _, on -> RideService.headingUp = on }; col.addView(this)
-        }
-        button("1. Start on the phone only") { start(null) }
-        button("2. Scan dash QR and connect") { scan() }
-        button("Connect to the saved dash") {
+        label(13f, Color.LTGRAY).text = "Or find a place in Google Maps, tap Share and choose \"Navigate on my 450NK\"."
+
+        heading("Dash")
+        button("Connect to my dash", main = true) {
             val saved = prefs.getString("qr", null)
-            if (saved == null) toast("Scan the dash QR first") else start(saved)
+            if (saved == null) scan() else start(saved)
         }
+        button("Scan a new dash QR") { scan() }
+        button("Use on the phone only") { start(null) }
         button("Stop") { stopService(Intent(this, RideService::class.java)) }
-        label(18f).apply { text = "Last screen-off test"; typeface = Typeface.DEFAULT_BOLD }
-        result = label(15f)
+
+        heading("Options")
+        RideService.headingUp = prefs.getBoolean("headingUp", true)
+        switch("Turn the map with my direction", RideService.headingUp) { RideService.headingUp = it; prefs.edit().putBoolean("headingUp", it).apply() }
+        RideService.avoidExpressways(prefs.getBoolean("avoid", false))
+        switch("Avoid expressways and tolls", RideService.avoidExpressways) { RideService.avoidExpressways(it); prefs.edit().putBoolean("avoid", it).apply() }
+
+        heading("Help and testing")
         button("Samsung battery setup") { battery() }
         button("Share log") { shareLog() }
+        label(15f).apply { text = "Last screen-off test"; typeface = Typeface.DEFAULT_BOLD }
+        result = label(14f)
         logs = label(10f, Color.LTGRAY).apply { typeface = Typeface.MONOSPACE }
 
         val scroll = ScrollView(this).apply { setBackgroundColor(Color.rgb(16, 24, 32)); addView(col) }
@@ -108,15 +125,67 @@ class MainActivity : ComponentActivity() {
         }
         setContentView(scroll)
         prefs.getString("goal", null)?.split("|", limit = 3)?.let { (lat, lon, name) ->
-            RideService.destination = Place(name, "", LatLon(lat.toDouble(), lon.toDouble()))
+            if (RideService.destination == null) RideService.navigateTo(Place(name, "", LatLon(lat.toDouble(), lon.toDouble())))
         }
         showDestination()
+        if (savedInstanceState == null) receive(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); receive(intent) }
+
+    // ---- places shared from other apps ----
+
+    private fun receive(intent: Intent?) {
+        if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val text = when (intent.action) {
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+            Intent.ACTION_VIEW -> intent.dataString
+            else -> return
+        }
+        val shared = text?.let(SharedPlace::parse) ?: return toast("No place found in what was shared")
+        toast("Reading the shared place")
+        val service = RideService.instance
+        val near = service?.position()
+        val open = { u: URL -> service?.open(u) ?: u.openConnection() }
+        thread {
+            var place = shared
+            var problem: Exception? = null
+            try { place = SharedPlace.follow(shared, open) } catch (e: Exception) { problem = e }
+            val at = place.at
+            val options = if (at != null) listOf(Place(place.name.ifEmpty { "Shared location" }, place.address, at)) else {
+                val all = ArrayList<Place>()
+                try { for (q in place.searches()) { all += PlaceSearch.find(q, near, open); if (all.size >= 5) break } }
+                catch (e: Exception) { problem = e }
+                all.distinctBy { it.at }
+            }
+            AppLog.log("[SHARE] exact=${at != null} matches=${options.size}" + (problem?.let { " problem=${it.javaClass.simpleName}" } ?: ""))
+            runOnUiThread {
+                when {
+                    isDestroyed -> Unit
+                    at != null -> confirm(options[0])
+                    options.isNotEmpty() -> showPlaces(options, near, "Which one is \"${place.name}\"?")
+                    problem != null -> toast("Could not read the shared place. Check mobile data and share it again.")
+                    else -> toast("\"${place.name}\" is not on our map. In Google Maps, hold your finger on the spot to drop a pin, then share that pin.")
+                }
+            }
+        }
+    }
+
+    private fun confirm(p: Place) {
+        val saved = prefs.getString("qr", null)
+        val dialog = AlertDialog.Builder(this).setTitle("Navigate to ${p.name}?")
+        if (p.detail.isNotEmpty()) dialog.setMessage(p.detail)
+        if (RideService.instance != null || saved == null) dialog.setPositiveButton("Navigate") { _, _ -> setDestination(p); if (RideService.instance == null) start(null) }
+        else dialog.setPositiveButton("Connect to dash") { _, _ -> setDestination(p); start(saved) }
+            .setNeutralButton("Phone only") { _, _ -> setDestination(p); start(null) }
+        dialog.setNegativeButton("Cancel", null).show()
     }
 
     private val refresh = object : Runnable {
         override fun run() {
             val service = RideService.instance
             status.text = RideService.status
+            showDestination()
             picture.visibility = if (service == null) View.GONE else View.VISIBLE
             service?.picture()?.let(picture::setImageBitmap)
             service?.report?.lastResult?.let { prefs.edit().putString("result", it).apply() }
@@ -149,25 +218,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showPlaces(places: List<Place>?, near: LatLon?) {
+    private fun showPlaces(places: List<Place>?, near: LatLon?, title: String = "Choose a destination") {
         if (places == null) return toast("Search failed. Check mobile data and try again.")
         if (places.isEmpty()) return toast("Nothing found. Try the town name too.")
         val rows = places.map { p ->
             val far = near?.let { String.format(Locale.US, " (%.1f km)", MapMath.distance(it, p.at) / 1000) }.orEmpty()
             p.name + far + if (p.detail.isEmpty()) "" else "\n" + p.detail
         }
-        AlertDialog.Builder(this).setTitle("Choose a destination")
-            .setItems(rows.toTypedArray()) { _, i -> setDestination(places[i]) }.setNegativeButton("Cancel", null).show()
+        AlertDialog.Builder(this).setTitle(title)
+            .setItems(rows.toTypedArray()) { _, i -> confirm(places[i]) }.setNegativeButton("Cancel", null).show()
     }
 
     private fun setDestination(p: Place?) {
-        RideService.destination = p
+        RideService.navigateTo(p)
         prefs.edit().putString("goal", p?.let { "${it.at.lat}|${it.at.lon}|${it.name}" }).apply()
         AppLog.log("[DEST] ${if (p == null) "cleared" else "set"}")
         showDestination()
     }
 
-    private fun showDestination() { goal.text = "Destination: ${RideService.destination?.name ?: "none"}" }
+    private fun showDestination() { 
+        val p = RideService.instance?.progress
+        val rest = when { p == null -> ""; p.arrived -> "\nArrived"; else -> "\n${Navigator.distance(p.metersLeft)}, ${Navigator.duration(p.secondsLeft)}" }
+        goal.text = "Destination: ${RideService.destination?.name ?: "none"}$rest"
+    }
 
     private fun scan() {
         val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build()

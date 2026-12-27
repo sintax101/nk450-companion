@@ -21,35 +21,33 @@ P
 adb install -r nk450-companion.apk
 for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION POST_NOTIFICATIONS NEARBY_WIFI_DEVICES; do adb shell pm grant $PKG android.permission.$p; done
 adb shell svc power stayon false
-# GPS as the phone would deliver it: parked in Balanga for 45 s, then speeding up to 80 km/h heading north.
-( python3 - <<'P'
-import subprocess, time
-lat, lon, t0 = 14.6781, 120.5404, time.time()
-while True:
-    t = time.time() - t0
-    kmh = 0 if t < 60 else min(80, (t - 60) * 2)
-    lat += kmh / 3.6 / 111320
-    subprocess.run(['adb', 'emu', 'geo', 'fix', f'{lon:.6f}', f'{lat:.6f}', '20', '10', f'{kmh / 1.852:.1f}'], stdout=subprocess.DEVNULL)
-    time.sleep(1)
-P
-) & GPS=$!
+python3 ci/drive.py > out/drive.txt 2>&1 & GPS=$!
 sleep 5
 adb shell am start -W -n $PKG/.MainActivity
-sleep 5
-tap "Start on the phone only"
-sleep 15
-adb exec-out screencap -p > out/1-parked.png
-tap "Search a destination"; adb shell input text "Orani%sBataan"; adb shell input keyevent KEYCODE_ENTER; sleep 8
-adb exec-out screencap -p > out/1b-search.png
-tap "Orani" ; sleep 3
-adb exec-out screencap -p > out/1c-destination.png
+sleep 4
+tap "Use on the phone only"
+sleep 12
+# A place that has only a name, as Google Maps shares it, then a dropped pin with an exact position.
+adb shell "am start -n $PKG/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'Bataan Provincial Capitol, Balanga, Bataan'"
+sleep 9
+adb exec-out screencap -p > out/1-shared-name.png
+tap "Cancel"
+adb shell "am start -n $PKG/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://maps.google.com/?q=14.6905,120.5452'"
+sleep 4
+tap "Navigate"
+sleep 8
+adb exec-out screencap -p > out/2-route.png
+touch /tmp/go
+for i in 1 2 3; do sleep 9; adb exec-out screencap -p > out/3-riding-$i.png; done
 adb shell input keyevent KEYCODE_SLEEP
-sleep 3; adb shell dumpsys power | grep -E "mWakefulness=|NK450" | tee out/power-while-locked.txt
-sleep 117
-adb shell dumpsys power | grep -E "mWakefulness=" | tee -a out/power-while-locked.txt
+sleep 2; adb shell dumpsys power | grep "mWakefulness=" | tee out/power-while-locked.txt
+for i in $(seq 60); do sleep 5; grep -q arrived out/drive.txt && break; done
+adb shell dumpsys power | grep "mWakefulness=" | tee -a out/power-while-locked.txt
+sleep 4
 adb shell input keyevent KEYCODE_WAKEUP; sleep 1; adb shell wm dismiss-keyguard; sleep 4
-adb exec-out screencap -p > out/2-after-unlock.png
+adb exec-out screencap -p > out/4-arrived.png
 adb shell run-as $PKG cat files/logs/nk450-log.txt > out/app-log.txt
 adb logcat -d -b crash > out/crash.txt
 kill $GPS
-grep "\[TEST\]" out/app-log.txt
+cat out/drive.txt; grep -E "\[(TEST|NAV|SHARE)\]" out/app-log.txt
+grep -q "\[NAV\] arrived" out/app-log.txt

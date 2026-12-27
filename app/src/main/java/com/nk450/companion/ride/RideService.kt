@@ -41,6 +41,10 @@ import com.nk450.companion.map.MapState
 import com.nk450.companion.map.Place
 import com.nk450.companion.map.Pose
 import com.nk450.companion.map.TileStore
+import com.nk450.companion.nav.Navigator
+import com.nk450.companion.nav.NoRouteException
+import com.nk450.companion.nav.Progress
+import com.nk450.companion.nav.Router
 
 /** Owns everything that must survive a locked phone: position, map drawing, video and the dash link. */
 class RideService : Service(), FrameSource {
@@ -61,6 +65,14 @@ class RideService : Service(), FrameSource {
     @Volatile private var lastDrawn = 0L
     @Volatile private var lastSent = 0L
     private var restarts = 0
+    private val routeWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    @Volatile private var navigator: Navigator? = null
+    @Volatile var progress: Progress? = null
+        private set
+    @Volatile private var routeNote: String? = null
+    private var routing = false
+    private var nextTry = 0L
+    private var arrivedAt = 0L
     val report = ScreenOffReport()
 
     private val gps = LocationListener { onLocation(it) }
@@ -99,6 +111,8 @@ class RideService : Service(), FrameSource {
         val now = SystemClock.elapsedRealtime()
         lastDrawn = now
         handler.removeCallbacksAndMessages(null)
+        routing = false
+        handler.post { restartRoute() }
         locations.removeUpdates(gps)
         startGps()
         startVideo(canvas.first, canvas.second)
@@ -148,7 +162,8 @@ class RideService : Service(), FrameSource {
 
     private fun state(now: Long): MapState {
         val p = pose
-        return MapState(p, track, headingUp, destination?.at, p != null && now - p.timeMs > 5_000)
+        return MapState(p, track, headingUp, destination?.at, p != null && now - p.timeMs > 5_000,
+            navigator?.route, progress, routeNote)
     }
 
     override fun onCanvas(width: Int, height: Int) {
@@ -182,11 +197,74 @@ class RideService : Service(), FrameSource {
                 } catch (e: Exception) { AppLog.log("[VIDEO] restart failed: $e") }
                 lastDrawn = SystemClock.elapsedRealtime()
             }
+            findRouteIfNeeded()
             if (++ticks % 15 == 0) AppLog.log("[RIDE] screenOff=${report.screenIsOff} frames=$frames dash=${dashConnected()} " +
                 "fixAge=${pose?.let { SystemClock.elapsedRealtime() - it.timeMs }}ms accuracy=${pose?.accuracyM}m speed=${pose?.let { Math.round(it.speedMps * 3.6) }}km/h zoom=%.1f ".format(java.util.Locale.US, renderer.zoom) +
                 "tiles=${tiles.downloaded.get()}/${tiles.failed.get()} failed")
             handler.postDelayed(this, 2_000)
         }
+    }
+
+    // ---- route ----
+
+    private fun restartRoute() {
+        navigator = null; progress = null; nextTry = 0; arrivedAt = 0
+        routeNote = if (destination == null) null else "Finding route"
+        findRouteIfNeeded()
+    }
+
+    /** Runs on the worker thread. Asks for a route when there is none or the rider left it. */
+    private fun findRouteIfNeeded() {
+        val goal = destination ?: return
+        val p = pose ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (routing || now < nextTry || arrivedAt != 0L) return
+        val left = navigator?.needsNewRoute == true
+        if (navigator != null && !left) return
+        // The last known place may be old, so wait for a real fix.
+        if (now - p.timeMs > 10_000) return
+        routing = true
+        if (left) { routeNote = "Finding new route"; AppLog.log("[NAV] left the route") }
+        val heading = if (p.speedMps > 2) p.bearing.toInt() % 360 else null
+        val avoid = avoidExpressways
+        routeWorker.execute {
+            val result = try { Result.success(Router.find(p.at, heading, goal.at, avoid) { tiles.open(it) }) }
+                catch (e: Exception) { Result.failure(e) }
+            handler.post {
+                routing = false
+                if (destination != goal || avoid != avoidExpressways) { restartRoute(); return@post }
+                val done = SystemClock.elapsedRealtime()
+                result.onSuccess { r ->
+                    AppLog.log("[NAV] route ready: %.1f km, %d steps, %d min".format(java.util.Locale.US, r.meters / 1000, r.maneuvers.size, (r.seconds / 60).toInt()))
+                    navigator = Navigator(r); routeNote = null; nextTry = done + 15_000
+                    pose?.let(::follow)
+                }.onFailure { e ->
+                    AppLog.log("[NAV] no route: ${e.message ?: e.javaClass.simpleName}")
+                    routeNote = if (e is NoRouteException) "No road route found" else "No route, checking internet"
+                    nextTry = done + if (e is NoRouteException) 60_000 else 10_000
+                }
+            }
+        }
+    }
+
+    private fun follow(p: Pose) {
+        val n = navigator ?: return
+        val before = progress
+        val now = n.update(p)
+        progress = now
+        if (before != null && before.next !== now.next && !now.arrived) AppLog.log("[NAV] next step type ${now.next.type} in ${now.toTurn.toInt()} m")
+        if (now.arrived && arrivedAt == 0L) {
+            arrivedAt = SystemClock.elapsedRealtime()
+            AppLog.log("[NAV] arrived")
+            val goal = destination
+            handler.postDelayed({
+                if (destination == goal) {
+                    getSharedPreferences("app", MODE_PRIVATE).edit().remove("goal").apply()
+                    navigateTo(null)
+                }
+            }, 45_000)
+        }
+        if (n.needsNewRoute) findRouteIfNeeded()
     }
 
     // ---- position ----
@@ -222,6 +300,8 @@ class RideService : Service(), FrameSource {
     private fun accept(p: Pose) {
         val moved = pose?.let { MapMath.distance(it.at, p.at) } ?: 0.0
         pose = p
+        follow(p)
+        if (navigator == null) findRouteIfNeeded()
         report.fix(SystemClock.elapsedRealtime(), moved)
         val last = track.lastOrNull()
         if (p.accuracyM < 40 && (last == null || MapMath.distance(last, p.at) > 8)) track = (track + p.at).takeLast(1_500)
@@ -260,6 +340,7 @@ class RideService : Service(), FrameSource {
         handler.removeCallbacksAndMessages(null)
         disconnect()
         synchronized(videoLock) { video?.stop(); video = null }
+        routeWorker.shutdownNow()
         tiles.close()
         worker.quitSafely()
         wakeLock?.let { if (it.isHeld) it.release() }
@@ -277,6 +358,12 @@ class RideService : Service(), FrameSource {
         @Volatile var status = "Stopped"
         @Volatile var headingUp = true
         @Volatile var destination: Place? = null
+            private set
+        @Volatile var avoidExpressways = false
+            private set
+
+        fun navigateTo(place: Place?) { destination = place; instance?.let { s -> s.handler.post { s.restartRoute() } } }
+        fun avoidExpressways(on: Boolean) { avoidExpressways = on; instance?.let { s -> s.handler.post { s.restartRoute() } } }
         @Volatile var frames = 0L
             private set
     }
