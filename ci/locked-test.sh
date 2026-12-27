@@ -22,6 +22,7 @@ P
 adb install -r nk450-companion.apk
 for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION POST_NOTIFICATIONS NEARBY_WIFI_DEVICES; do adb shell pm grant $PKG android.permission.$p; done
 adb shell svc power stayon false
+adb shell settings put global hide_error_dialogs 1
 python3 ci/drive.py > out/drive.txt 2>&1 & GPS=$!
 sleep 5
 adb shell am start -W -n $PKG/.MainActivity
