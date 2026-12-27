@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var logs: TextView
     private lateinit var goal: TextView
     private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
+    private var searching = false
     private var afterPermission: (() -> Unit)? = null
 
     private val permission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -133,16 +134,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun search(text: String) {
+        if (searching) return // Enter can arrive twice, once for press and once for release
         val q = text.trim()
         if (q.length < 3) return toast("Type at least 3 letters")
         currentFocus?.let { getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken, 0) }
+        searching = true
         toast("Searching")
         val service = RideService.instance
         val near = service?.position()
         thread {
             val found = try { Result.success(PlaceSearch.find(q, near) { u -> service?.open(u) ?: u.openConnection() }) }
                 catch (e: Exception) { AppLog.log("[DEST] search failed: $e"); Result.failure(e) }
-            runOnUiThread { if (!isDestroyed) showPlaces(found.getOrNull(), near) }
+            runOnUiThread { searching = false; if (!isDestroyed) showPlaces(found.getOrNull(), near) }
         }
     }
 
