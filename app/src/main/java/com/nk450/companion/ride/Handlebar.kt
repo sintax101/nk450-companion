@@ -3,8 +3,10 @@
 // Copyright (C) 2026 Alexandru and the OpenCfMoto contributors.
 package com.nk450.companion.ride
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.database.ContentObserver
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
@@ -19,6 +21,7 @@ import android.os.Handler
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
+import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.nk450.companion.AppLog
 
@@ -37,6 +40,8 @@ class Handlebar(private val context: Context, private val handler: Handler, priv
     private var lastEnter = 0L
 
     private val volume = object : ContentObserver(handler) { override fun onChange(self: Boolean) = volumeChanged() }
+    /** Arrives sooner than the settings change. Whichever comes first is used. */
+    private val changed = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) = volumeChanged() }
     /** Connecting an intercom changes the volume by itself. That is not a button press. */
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(d: Array<out AudioDeviceInfo>) = settle()
@@ -72,6 +77,7 @@ class Handlebar(private val context: Context, private val handler: Handler, priv
                 }
         } catch (e: RuntimeException) { AppLog.log("[KEYS] silent sound not possible: ${e.message}") }
         context.contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, volume)
+        ContextCompat.registerReceiver(context, changed, IntentFilter("android.media.VOLUME_CHANGED_ACTION"), null, handler, ContextCompat.RECEIVER_EXPORTED)
         audio.registerAudioDeviceCallback(devices, handler)
         AppLog.log("[KEYS] listening, volume $level of ${audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}")
     }
@@ -107,6 +113,7 @@ class Handlebar(private val context: Context, private val handler: Handler, priv
     fun stop() {
         val s = session ?: return
         context.contentResolver.unregisterContentObserver(volume)
+        context.unregisterReceiver(changed)
         audio.unregisterAudioDeviceCallback(devices)
         s.isActive = false; s.release(); session = null
         silence?.release(); silence = null

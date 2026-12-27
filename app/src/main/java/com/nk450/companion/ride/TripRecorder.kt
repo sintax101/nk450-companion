@@ -26,6 +26,7 @@ class TripRecorder(private val log: TripLog, private val battery: () -> Int, pri
     private var movedAt = 0L
     private var savedAt = 0L
     private var maxMps = 0.0
+    private var lastMps = 0.0
     private var charged = false
     private var withDash = false
     private var movingMs = 0L
@@ -54,9 +55,11 @@ class TripRecorder(private val log: TripLog, private val battery: () -> Int, pri
         if (p.speedMps > 0.8 && step >= 5) {
             meters += step; if (dt < 20_000) movingMs += dt
             last = p.at; lastTime = now; movedAt = now
-            maxMps = maxOf(maxMps, p.speedMps)
+            // One wrong reading must not become the top speed, so two in a row have to agree.
+            maxMps = maxOf(maxMps, minOf(p.speedMps, lastMps))
             if (lastSaved?.let { MapMath.distance(it, p.at) >= 10 } != false) { log.point(trip, now, p.at, p.speedMps); lastSaved = p.at }
         } else if (p.speedMps <= 0.8) lastTime = now
+        lastMps = p.speedMps
         charged = charged || charging(); withDash = withDash || dash()
         if (now - savedAt > 10_000) { savedAt = now; save(now) }
         return tick(now)

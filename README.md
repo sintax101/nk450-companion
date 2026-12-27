@@ -18,7 +18,7 @@ dash without Android Auto and without keeping the phone screen on.
 | Saved places, gas stations, stop on the way | Implemented, partly tested on an emulator |
 | Maintenance reminders | Implemented, tested on an emulator |
 | Handlebar buttons | Experimental, never tested with the bike |
-| Backup and restore | Implemented, not tested on a device |
+| Backup and restore | Implemented, tested on an emulator without the file picker |
 | Voice | Left out on purpose |
 | Live traffic on the dash | Not supported: no free source allows it |
 | RPM, gear, fuel level | Not supported: a no-T-Box 450NK did not share them |

@@ -105,4 +105,10 @@ class RecordsTest {
         assertFalse(at(1200.0, 5).due); assertEquals("300 km left, 25 days left", at(1200.0, 5).words())
         assertTrue(at(1500.0, 5).due); assertTrue(at(1200.0, 31).due); assertTrue(at(1450.0, 5).soon); assertTrue(at(null, 40).due)
     }
+
+    @Test fun oneWrongSpeedIsNotTheTopSpeed() {
+        val m = Memory(); val r = recorder(m); var t = 0L
+        for (i in 1..100) { r.fix(pose(MapMath.move(home, 0.0, i * 10.0), if (i == 50) 45.0 else 10.0), t); t += 1000 }
+        r.finish(); assertEquals(10.0, m.max, 0.01)
+    }
 }

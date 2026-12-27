@@ -57,8 +57,15 @@ tap "=Next screen"; sleep 3; adb exec-out screencap -p > out/4c-ride-screen.png;
 tap "=Zoom out"; tap "=Zoom out"; sleep 6; adb exec-out screencap -p > out/4d-zoomed-out.png
 tap "=Gas stations"; sleep 8; adb exec-out screencap -p > out/4e-fuel.png; adb shell input keyevent KEYCODE_BACK; sleep 1
 tap "=Setup"; sleep 1; tap "=Use the handlebar buttons"; sleep 5; adb exec-out screencap -p > out/4f-setup-low.png
-adb shell cmd media_session volume --stream 3 --adj raise; sleep 2; adb shell cmd media_session volume --stream 3 --adj lower; sleep 2
-adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE; sleep 2; tap "=Use the handlebar buttons"; sleep 1; tap "=Ride"; sleep 2
+adb shell input keyevent KEYCODE_VOLUME_UP; sleep 3; adb shell input keyevent KEYCODE_VOLUME_DOWN; sleep 3
+adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE; sleep 2; tap "=Use the handlebar buttons"; sleep 1; tap "=Ride"; sleep 20
+# A new destination, then a gas station on the way.
+adb shell "am start -n $PKG/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://maps.google.com/?q=14.6781,120.5404'"
+sleep 4; tap "=Navigate"; sleep 8
+for _ in 1 2 3; do adb shell input swipe 500 700 500 1700 300; done; sleep 1
+tap "=Gas stations"; sleep 5; tap " km"; sleep 2; adb exec-out screencap -p > out/4g-stop.png; tap "=Stop here, then continue"; sleep 8
+adb exec-out screencap -p > out/4h-stop-route.png
+for _ in 1 2 3; do adb shell input swipe 500 700 500 1700 300; done; sleep 1
 tap "=Stop"; sleep 3
 tap "=Trips"; sleep 8; adb exec-out screencap -p > out/5-trips.png
 tap " km, "; sleep 8; adb exec-out screencap -p > out/6-trip.png
@@ -76,9 +83,10 @@ tap "=Setup"; sleep 2; adb exec-out screencap -p > out/8-setup.png
 adb shell pm grant $PKG android.permission.ACCESS_BACKGROUND_LOCATION
 adb shell dumpsys deviceidle whitelist +$PKG >/dev/null
 adb shell input keyevent KEYCODE_HOME; sleep 2; adb shell input keyevent KEYCODE_SLEEP; sleep 90
+adb shell am broadcast -n $PKG/.TestBikeReceiver --ez backup true >/dev/null; sleep 3
 adb shell am broadcast -n $PKG/.TestBikeReceiver >/dev/null; sleep 40
 adb shell run-as $PKG cat files/logs/nk450-log.txt > out/app-log.txt
 adb logcat -d -b crash > out/crash.txt
 kill $GPS
 cat out/drive.txt; grep -E "\[(TEST|NAV|SHARE|TRIP|AUTO|RIDE|MAP|KEYS|FUEL)\]" out/app-log.txt
-grep -q "\[NAV\] arrived" out/app-log.txt && grep -q "auto=true" out/app-log.txt && grep -q "offline map ready" out/app-log.txt
+grep -q "\[NAV\] arrived" out/app-log.txt && grep -q "auto=true" out/app-log.txt && grep -q "offline map ready" out/app-log.txt && grep -q "same after restore: true, wrong file refused: true" out/app-log.txt
