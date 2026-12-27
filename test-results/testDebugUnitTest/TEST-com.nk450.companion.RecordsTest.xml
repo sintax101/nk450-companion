@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.nk450.companion.RecordsTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-27T15:44:59.638Z" hostname="ip-10-0-141-177" time="0.051">
+  <properties/>
+  <testcase name="ignoresGpsWobbleJumpsAndTinyTrips" classname="com.nk450.companion.RecordsTest" time="0.007"/>
+  <testcase name="shortStopsKeepOneTripAndLongStopsEndIt" classname="com.nk450.companion.RecordsTest" time="0.002"/>
+  <testcase name="clipsLinesToThePicture" classname="com.nk450.companion.RecordsTest" time="0.001"/>
+  <testcase name="nightFollowsTheSunInBataan" classname="com.nk450.companion.RecordsTest" time="0.005"/>
+  <testcase name="fuelUseBetweenFullTanks" classname="com.nk450.companion.RecordsTest" time="0.001"/>
+  <testcase name="maintenanceByDistanceAndTime" classname="com.nk450.companion.RecordsTest" time="0.002"/>
+  <testcase name="mapStylesAreValidXml" classname="com.nk450.companion.RecordsTest" time="0.03"/>
+  <testcase name="recordsDistanceTimeAndSpeed" classname="com.nk450.companion.RecordsTest" time="0.0"/>
+  <testcase name="oneWrongSpeedIsNotTheTopSpeed" classname="com.nk450.companion.RecordsTest" time="0.001"/>
+  <testcase name="gpxHoldsEveryPoint" classname="com.nk450.companion.RecordsTest" time="0.001"/>
+  <testcase name="googleMapStaysOffTheDash" classname="com.nk450.companion.RecordsTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

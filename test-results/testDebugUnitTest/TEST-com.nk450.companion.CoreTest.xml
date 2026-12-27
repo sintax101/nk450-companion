@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.nk450.companion.CoreTest" tests="14" skipped="0" failures="0" errors="0" timestamp="2026-12-27T15:44:59.551Z" hostname="ip-10-0-141-177" time="0.061">
+  <properties/>
+  <testcase name="damagedFrameIsRejected" classname="com.nk450.companion.CoreTest" time="0.01"/>
+  <testcase name="mapMovesBetweenFixesButStopsWhenGpsIsLost" classname="com.nk450.companion.CoreTest" time="0.003"/>
+  <testcase name="dashTimeIsEchoedUnlessItIs1970" classname="com.nk450.companion.CoreTest" time="0.019"/>
+  <testcase name="lockedTestFailsWhenTheMapFreezes" classname="com.nk450.companion.CoreTest" time="0.01"/>
+  <testcase name="nearDestinationZoomsInAndFarZoomsOut" classname="com.nk450.companion.CoreTest" time="0.002"/>
+  <testcase name="frameSurvivesRoundTrip" classname="com.nk450.companion.CoreTest" time="0.0"/>
+  <testcase name="turnsTakeTheShortWay" classname="com.nk450.companion.CoreTest" time="0.0"/>
+  <testcase name="slowIsCloserThanFast" classname="com.nk450.companion.CoreTest" time="0.0"/>
+  <testcase name="tileLevelDoesNotFlipBackAndForth" classname="com.nk450.companion.CoreTest" time="0.0"/>
+  <testcase name="pairingCodeIsParsedAndPasswordHidden" classname="com.nk450.companion.CoreTest" time="0.008"/>
+  <testcase name="movingAndMeasuringAgree" classname="com.nk450.companion.CoreTest" time="0.0"/>
+  <testcase name="zoomGlidesInsteadOfJumping" classname="com.nk450.companion.CoreTest" time="0.001"/>
+  <testcase name="lockedTestPassesWhenEverythingKeepsRunning" classname="com.nk450.companion.CoreTest" time="0.002"/>
+  <testcase name="tileNumbersMatchTheStandardFormula" classname="com.nk450.companion.CoreTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
