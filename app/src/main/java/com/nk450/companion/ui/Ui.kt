@@ -83,7 +83,7 @@ fun Activity.form(title: String, fields: List<Field>, check: String? = null, che
     val inputs = fields.map { f ->
         col.addView(TextView(this).apply { text = f.label; textSize = 14f; setTextColor(Ink.soft); setPadding(0, dp(10), 0, 0) })
         EditText(this).apply {
-            setText(f.value); setSingleLine(); minHeight = dp(48); contentDescription = f.label
+            setText(f.value); setSelectAllOnFocus(true); setSingleLine(); minHeight = dp(48); contentDescription = f.label
             inputType = if (f.number) InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             col.addView(this)
         }

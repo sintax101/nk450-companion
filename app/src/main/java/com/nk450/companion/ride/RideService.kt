@@ -43,6 +43,7 @@ import com.nk450.companion.map.MapRenderer
 import com.nk450.companion.map.MapState
 import com.nk450.companion.map.Place
 import com.nk450.companion.map.Pose
+import com.nk450.companion.map.Sun
 import com.nk450.companion.map.TileStore
 import com.nk450.companion.nav.Navigator
 import com.nk450.companion.nav.NoRouteException
@@ -184,7 +185,19 @@ class RideService : Service(), FrameSource {
     private fun state(now: Long): MapState {
         val p = pose
         return MapState(p, track, headingUp, destination?.at, p != null && now - p.timeMs > 5_000,
-            navigator?.route, progress, routeNote, rangeKm?.takeIf { it < LOW_FUEL_KM }?.let { "FUEL ~${it.toInt()} km" })
+            navigator?.route, progress, routeNote, rangeKm?.takeIf { it < LOW_FUEL_KM }?.let { "FUEL ~${it.toInt()} km" }, isNight(p))
+    }
+
+    private var nightUntil = 0L
+    private var dark = false
+    private fun isNight(p: Pose?): Boolean = when (colors) {
+        DAY -> false
+        NIGHT -> true
+        else -> {
+            val now = SystemClock.elapsedRealtime()
+            if (p != null && now > nightUntil) { nightUntil = now + 60_000; dark = Sun.isDark(p.at, System.currentTimeMillis()) }
+            dark
+        }
     }
 
     override fun onCanvas(width: Int, height: Int) {
@@ -200,6 +213,7 @@ class RideService : Service(), FrameSource {
     }
     override fun onFrameSent() { val t = SystemClock.elapsedRealtime(); lastSent = t; report.frameSent(t) }
     fun open(url: java.net.URL) = tiles.open(url)
+    fun reopenMap() = tiles.reopen()
     fun position(): LatLon? = pose?.at
     fun picture(): Bitmap? = synchronized(videoLock) { video }?.copyPicture()
 
@@ -222,7 +236,7 @@ class RideService : Service(), FrameSource {
             housekeeping()
             if (++ticks % 15 == 0) AppLog.log("[RIDE] screenOff=${report.screenIsOff} frames=$frames dash=${dashConnected()} " +
                 "fixAge=${pose?.let { SystemClock.elapsedRealtime() - it.timeMs }}ms accuracy=${pose?.accuracyM}m speed=${pose?.let { Math.round(it.speedMps * 3.6) }}km/h zoom=%.1f ".format(java.util.Locale.US, renderer.zoom) +
-                "tiles=${tiles.downloaded.get()}/${tiles.failed.get()} failed")
+                "tiles=${tiles.downloaded.get()}/${tiles.failed.get()} failed, ${tiles.drawn.get()} offline")
             handler.postDelayed(this, 2_000)
         }
     }
@@ -405,6 +419,8 @@ class RideService : Service(), FrameSource {
             private set
         @Volatile var status = "Stopped"
         @Volatile var headingUp = true
+        const val AUTO = 0; const val DAY = 1; const val NIGHT = 2
+        @Volatile var colors = AUTO
         @Volatile var destination: Place? = null
             private set
         @Volatile var avoidExpressways = false

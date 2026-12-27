@@ -9,3 +9,6 @@ com.nk450.companion.map.DashVideo are derived from OpenCfMoto 2.0.18:
 Map data and tiles: (c) OpenStreetMap contributors, ODbL. https://www.openstreetmap.org/copyright
 
 CFMOTO and MotoPlay are trademarks of their owners. This is an unofficial personal project.
+
+Mapsforge (https://github.com/mapsforge/mapsforge), LGPL-3.0, draws the offline map.
+The offline map file comes from download.mapsforge.org and contains OpenStreetMap data, (c) OpenStreetMap contributors, ODbL.

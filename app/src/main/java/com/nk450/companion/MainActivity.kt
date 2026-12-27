@@ -20,6 +20,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -37,6 +38,7 @@ import com.nk450.companion.dash.QrData
 import com.nk450.companion.data.RideDb
 import com.nk450.companion.map.LatLon
 import com.nk450.companion.map.MapMath
+import com.nk450.companion.map.OfflineMap
 import com.nk450.companion.map.Place
 import com.nk450.companion.map.PlaceSearch
 import com.nk450.companion.ride.AutoStart
@@ -91,6 +93,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         RideService.headingUp = prefs.getBoolean("headingUp", true)
+        RideService.colors = prefs.getInt("colors", RideService.AUTO)
         if (prefs.getBoolean("avoid", false) != RideService.avoidExpressways) RideService.avoidExpressways(prefs.getBoolean("avoid", false))
         body = FrameLayout(this)
         val (bar, marker) = tabBar(listOf("Ride", "Trips", "Bike", "Setup"), ::show)
@@ -145,6 +148,13 @@ class MainActivity : ComponentActivity() {
         }
         button("Search") { search(query.text.toString()) }
         goal = label(16f)
+        traffic = button("Check traffic in Google Maps") {
+            RideService.destination?.at?.let { d ->
+                val link = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=${d.lat},${d.lon}")
+                try { startActivity(Intent(Intent.ACTION_VIEW, link).setPackage("com.google.android.apps.maps")) }
+                catch (_: ActivityNotFoundException) { open(Intent(Intent.ACTION_VIEW, link), "Google Maps is not installed") }
+            }
+        }
         button("Clear destination") { setDestination(null) }
         label(13f, Color.LTGRAY, "Or find a place in Google Maps, tap Share and choose \"Navigate on my 450NK\".")
         heading("Dash")
@@ -154,6 +164,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private lateinit var autoText: TextView
+    private lateinit var mapText: TextView
+    private lateinit var traffic: View
+    private var mapWasReady = false
 
     private fun buildSetup() = Page(this).apply {
         title("Setup")
@@ -163,6 +176,14 @@ class MainActivity : ComponentActivity() {
         autoText = label(15f, Ink.soft)
         button("Choose my bike") { chooseBike() }
         button("Allow the app to start by itself") { allowAutoStart() }
+        heading("Map")
+        mapText = label(15f, Ink.soft)
+        button("Download the offline map") { downloadMap() }
+        val names = listOf("Map colors: automatic", "Map colors: always day", "Map colors: always night")
+        lateinit var colors: Button
+        colors = button(names[RideService.colors]) {
+            RideService.colors = (RideService.colors + 1) % 3; prefs.edit().putInt("colors", RideService.colors).apply(); colors.text = names[RideService.colors]
+        }
         heading("Options")
         switch("Turn the map with my direction", RideService.headingUp) { RideService.headingUp = it; prefs.edit().putBoolean("headingUp", it).apply() }
         switch("Avoid expressways and tolls", RideService.avoidExpressways) { RideService.avoidExpressways(it); prefs.edit().putBoolean("avoid", it).apply() }
@@ -189,6 +210,15 @@ class MainActivity : ComponentActivity() {
 
     fun open(intent: Intent, problem: String) {
         try { startActivity(intent) } catch (_: ActivityNotFoundException) { toast(problem) }
+    }
+
+    private fun downloadMap() {
+        if (RideService.instance != null && OfflineMap.ready(this)) return toast("Stop the ride first")
+        AlertDialog.Builder(this).setTitle("Download the Philippines map?")
+            .setMessage("About 590 MB, made from OpenStreetMap. It includes all of Luzon and gives you a cleaner map that works without signal.")
+            .setPositiveButton("Wi-Fi only") { _, _ -> OfflineMap.download(this, false) }
+            .setNeutralButton("Use mobile data too") { _, _ -> OfflineMap.download(this, true) }
+            .setNegativeButton("Cancel", null).let(::only)
     }
 
     // ---- connecting by itself ----
@@ -289,7 +319,13 @@ class MainActivity : ComponentActivity() {
             val service = RideService.instance
             status.text = RideService.status
             showDestination()
-            if (tab == 3) showAutoStart()
+            if (tab == 3) {
+                showAutoStart()
+                mapText.text = OfflineMap.finish(this@MainActivity)
+                val ready = OfflineMap.ready(this@MainActivity)
+                if (ready && !mapWasReady) RideService.instance?.reopenMap()
+                mapWasReady = ready
+            }
             picture.visibility = if (service == null) View.GONE else View.VISIBLE
             service?.picture()?.let(picture::setImageBitmap)
             service?.report?.lastResult?.let { prefs.edit().putString("result", it).apply() }
@@ -351,6 +387,7 @@ class MainActivity : ComponentActivity() {
     private fun showDestination() { 
         val p = RideService.instance?.progress
         val rest = when { p == null -> ""; p.arrived -> "\nArrived"; else -> "\n${Navigator.distance(p.metersLeft)}, ${Navigator.duration(p.secondsLeft)}" }
+        traffic.visibility = if (RideService.destination == null) View.GONE else View.VISIBLE
         goal.text = "Destination: ${RideService.destination?.name ?: "none"}$rest"
     }
 

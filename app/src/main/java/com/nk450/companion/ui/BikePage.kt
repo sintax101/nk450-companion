@@ -9,6 +9,7 @@ import com.nk450.companion.data.RideDb
 
 class BikePage(private val a: MainActivity) {
     private val db = RideDb.get(a)
+    private var questioned = 0.0
     private fun again() = a.reload(this)
 
     fun build(): View = Page(a).apply {
@@ -38,7 +39,7 @@ class BikePage(private val a: MainActivity) {
     }
 
     private fun askOdometer() = a.form("Odometer", listOf(Field("Reading on the dash, km", db.odometerKm()?.let { Math.round(it).toString() }.orEmpty()))) { v, _ ->
-        val km = Format.number(v[0]) ?: return@form "Type the reading in km"
+        val km = Format.number(v[0])?.takeIf { it < 500_000 } ?: return@form "Type the reading in km"
         db.setOdometer(km); again(); null
     }
 
@@ -51,11 +52,16 @@ class BikePage(private val a: MainActivity) {
 
     private fun askFill() = a.form("Add a fill-up", listOf(Field("Odometer, km", db.odometerKm()?.let { Math.round(it).toString() }.orEmpty()),
         Field("Liters"), Field("Total price (optional)")), check = "I filled the tank to the top") { v, full ->
-        val km = Format.number(v[0]) ?: return@form "Type the odometer reading"
+        val km = Format.number(v[0])?.takeIf { it < 500_000 } ?: return@form "Type the odometer reading in km"
         val liters = Format.number(v[1])
         if (liters == null || liters <= 0 || liters > 50) return@form "Type how many liters you added"
         val cost = if (v[2].isEmpty()) 0.0 else Format.number(v[2]) ?: return@form "Type the price as a number"
         if (db.fills().any { it.odoKm >= km }) return@form "The odometer must be higher than at your last fill-up"
+        val since = db.fills().maxOfOrNull { it.odoKm }?.let { km - it }
+        if (since != null && since > 1_500 && questioned != km) {
+            questioned = km
+            return@form "That is ${Format.whole(since)} km since your last fill-up. Tap Save again if it is right."
+        }
         db.addFill(Fill(0, System.currentTimeMillis(), km, liters, cost, full))
         db.setOdometer(km); again(); null
     }

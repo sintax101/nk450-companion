@@ -22,13 +22,20 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * OpenStreetMap image tiles with a memory and a disk cache. Only tiles on screen are requested.
+ * Map tiles from the offline map when it covers the area, otherwise OpenStreetMap images with a
+ * disk cache. Only tiles on screen are requested.
  * Downloads use mobile data explicitly, because the dash Wi-Fi has no internet.
  */
-class TileStore(context: Context, private val log: (String) -> Unit) {
+class TileStore(private val context: Context, private val log: (String) -> Unit) {
     private val dir = File(context.cacheDir, "tiles").apply { mkdirs() }
     private val cm = context.getSystemService(ConnectivityManager::class.java)
-    private val memory = LruCache<String, Bitmap>(200)
+    private val memory = object : LruCache<String, Bitmap>(64 shl 20) { override fun sizeOf(key: String, b: Bitmap) = b.allocationByteCount }
+    private val names = LruCache<String, TileNames>(120)
+    private val painter = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, LinkedBlockingDeque())
+    @Volatile private var offline: OfflineMap? = null
+    /** Dark colours. Only the offline map has a real night style, other tiles are recoloured while drawing. */
+    @Volatile var night = false
+    val drawn = AtomicInteger()
     private val pending = ConcurrentHashMap.newKeySet<String>()
     private val retryAt = ConcurrentHashMap<String, Long>()
     private val pool = ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS, LinkedBlockingDeque())
@@ -45,12 +52,32 @@ class TileStore(context: Context, private val log: (String) -> Unit) {
         cm.requestNetwork(
             NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), callback)
+        reopen()
     }
+
+    /** Starts using the offline map if there is one. */
+    fun reopen() { painter.execute { if (offline == null) offline = OfflineMap.open(context) } }
+
+    fun isOffline(z: Int, x: Int, y: Int) = offline?.covers(z, x, y) == true
+    private fun key(z: Int, x: Int, y: Int) = if (isOffline(z, x, y)) "${if (night) "n" else "d"}$z-$x-$y" else "$z-$x-$y"
+    fun names(z: Int, x: Int, y: Int): TileNames? = names.get("$z-$x-$y")
 
     /** The tile if it is in memory. Otherwise starts loading it and returns null. */
     fun get(z: Int, x: Int, y: Int): Bitmap? {
-        val key = "$z-$x-$y"
+        val key = key(z, x, y)
         memory.get(key)?.let { return it }
+        val map = offline
+        if (map != null && map.covers(z, x, y)) {
+            if (painter.queue.size > 40 || !pending.add(key)) return null
+            val dark = night
+            painter.execute {
+                try {
+                    if (names.get("$z-$x-$y") == null) names.put("$z-$x-$y", map.names(z, x, y))
+                    map.draw(z, x, y, dark)?.let { memory.put(key, it); drawn.incrementAndGet() }
+                } catch (e: RuntimeException) { log("[MAP] tile $key: $e") } finally { pending.remove(key) }
+            }
+            return null
+        }
         if (SystemClock.elapsedRealtime() < (retryAt[key] ?: 0) || pool.queue.size > 60 || !pending.add(key)) return null
         pool.execute {
             try { load(key, z, x, y) }
@@ -63,7 +90,7 @@ class TileStore(context: Context, private val log: (String) -> Unit) {
     }
 
     /** The tile only if it is already in memory. */
-    fun peek(z: Int, x: Int, y: Int): Bitmap? = memory.get("$z-$x-$y")
+    fun peek(z: Int, x: Int, y: Int): Bitmap? = memory.get(key(z, x, y))
 
     /** Opens a web address over mobile data when there is some, otherwise over the default network. */
     fun open(url: URL): URLConnection = cellular?.openConnection(url) ?: url.openConnection()
@@ -91,10 +118,13 @@ class TileStore(context: Context, private val log: (String) -> Unit) {
     fun close() {
         cm.unregisterNetworkCallback(callback)
         pool.shutdownNow()
+        painter.queue.clear()
+        painter.execute { offline?.close(); offline = null }
+        painter.shutdown()
     }
 
     companion object {
-        const val USER_AGENT = "NK450Companion/0.4 (personal project; github.com/sintax101/nk450-companion)"
+        const val USER_AGENT = "NK450Companion/0.5 (personal project; github.com/sintax101/nk450-companion)"
         private const val MAX_AGE_MS = 14L * 24 * 3600 * 1000
     }
 }

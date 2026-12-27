@@ -79,4 +79,22 @@ class RecordsTest {
         val x = Gpx.write(listOf(TripPoint(0, home, 1.0), TripPoint(1000, home, 1.0)))
         assertEquals(2, Regex("<trkpt lat=\"14.678100\" lon=\"120.540400\">").findAll(x).count()); assertTrue(x.contains("1970-01-01T00:00:01Z"))
     }
+
+    @Test fun nightFollowsTheSunInBataan() {
+        // 27 December 2026 in Balanga: sunset is a little after 17:30 and sunrise about 06:20, Philippine time (UTC+8).
+        fun at(h: Int, m: Int) = java.time.ZonedDateTime.of(2026, 12, 27, h, m, 0, 0, java.time.ZoneId.of("Asia/Manila")).toInstant().toEpochMilli()
+        for ((h, m) in listOf(6 to 40, 12 to 0, 17 to 20)) assertFalse("$h:$m", com.nk450.companion.map.Sun.isDark(home, at(h, m)))
+        for ((h, m) in listOf(0 to 0, 6 to 0, 17 to 55, 22 to 0)) assertTrue("$h:$m", com.nk450.companion.map.Sun.isDark(home, at(h, m)))
+    }
+
+    @Test fun clipsLinesToThePicture() {
+        val c = com.nk450.companion.map.LabelLayer.clip(-10f, 5f, 30f, 5f, 0f, 0f, 20f, 10f)!!
+        assertEquals(0f, c[0], 0.01f); assertEquals(20f, c[2], 0.01f)
+        assertNull(com.nk450.companion.map.LabelLayer.clip(-10f, 15f, 30f, 15f, 0f, 0f, 20f, 10f))
+    }
+
+    @Test fun mapStylesAreValidXml() {
+        for (night in listOf(true, false)) javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(com.nk450.companion.map.RideStyle(night).xml().byteInputStream())
+    }
 }

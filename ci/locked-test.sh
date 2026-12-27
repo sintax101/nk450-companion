@@ -27,6 +27,10 @@ python3 ci/drive.py > out/drive.txt 2>&1 & GPS=$!
 sleep 5
 adb shell am start -W -n $PKG/.MainActivity
 sleep 4
+tap "=Setup"; sleep 2; tap "=Download the offline map"; sleep 2; tap "=Wi-Fi only"
+for i in $(seq 80); do sleep 6; adb shell run-as $PKG cat files/logs/nk450-log.txt | grep -qE "offline map ready|download failed|bad download" && break; done
+adb exec-out screencap -p > out/0-setup-map.png
+tap "=Ride"; sleep 2
 tap "Use on the phone only"
 sleep 12
 # A place that has only a name, as Google Maps shares it, then a dropped pin with an exact position.
@@ -47,13 +51,13 @@ adb shell dumpsys power | grep "mWakefulness=" | tee -a out/power-while-locked.t
 sleep 4
 adb shell input keyevent KEYCODE_WAKEUP; sleep 1; adb shell wm dismiss-keyguard; sleep 4
 adb exec-out screencap -p > out/4-arrived.png
+tap "=Setup"; sleep 1; tap "Map colors"; sleep 1; tap "Map colors"; sleep 1; tap "=Ride"; sleep 5; adb exec-out screencap -p > out/4b-night.png
 tap "=Stop"; sleep 3
 tap "=Trips"; sleep 8; adb exec-out screencap -p > out/5-trips.png
 tap " km, "; sleep 8; adb exec-out screencap -p > out/6-trip.png
 adb shell input keyevent KEYCODE_BACK; sleep 1
 fill() { # odometer, liters, price
   tap "=Add a fill-up"; sleep 2
-  adb shell input keyevent KEYCODE_MOVE_END; for _ in 1 2 3 4 5 6; do adb shell input keyevent KEYCODE_DEL; done
   adb shell input text $1; adb shell input keyevent KEYCODE_TAB; adb shell input text $2; adb shell input keyevent KEYCODE_TAB; adb shell input text $3
   tap "=Save"; sleep 2
 }
@@ -68,4 +72,4 @@ adb shell run-as $PKG cat files/logs/nk450-log.txt > out/app-log.txt
 adb logcat -d -b crash > out/crash.txt
 kill $GPS
 cat out/drive.txt; grep -E "\[(TEST|NAV|SHARE|TRIP|AUTO|RIDE)\]" out/app-log.txt
-grep -q "\[NAV\] arrived" out/app-log.txt && grep -q "auto=true" out/app-log.txt
+grep -q "\[NAV\] arrived" out/app-log.txt && grep -q "auto=true" out/app-log.txt && grep -q "offline map ready" out/app-log.txt

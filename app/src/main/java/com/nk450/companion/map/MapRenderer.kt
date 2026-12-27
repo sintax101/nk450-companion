@@ -3,6 +3,8 @@ package com.nk450.companion.map
 
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
@@ -31,6 +33,7 @@ data class MapState(
     val note: String? = null,
     /** A warning that must stand out, such as low fuel. */
     val warning: String? = null,
+    val night: Boolean = false,
 )
 
 /** Draws the map onto any Canvas. No View, window or display is involved. */
@@ -54,6 +57,16 @@ class MapRenderer(private val tiles: TileStore) {
     private val turnPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE; style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND
     }
+    private val labels = LabelLayer()
+    private val shownTiles = ArrayList<TileNames>()
+    private val avoid = listOf(RectF(), RectF(), RectF(), RectF())
+    /** Inverts brightness but keeps the colour families, for online tiles at night. */
+    private val nightFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
+        -1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f)).apply {
+        postConcat(ColorMatrix(floatArrayOf(-0.574f, 1.43f, 0.144f, 0f, 0f, 0.426f, 0.43f, 0.144f, 0f, 0f, 0.426f, 1.43f, -0.856f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)))
+        postConcat(ColorMatrix().apply { setScale(0.85f, 0.85f, 0.85f, 1f) })
+    })
+    private var night = false
     private val source = Rect()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; isFakeBoldText = true }
@@ -62,10 +75,11 @@ class MapRenderer(private val tiles: TileStore) {
     private val box = RectF()
 
     fun draw(c: Canvas, w: Int, h: Int, s: MapState, nowMs: Long) {
-        c.drawColor(Color.rgb(226, 224, 218))
+        night = s.night; tiles.night = s.night
+        c.drawColor(if (night) Color.rgb(27, 35, 44) else Color.rgb(226, 224, 218))
         val pose = s.pose
         if (pose == null) {
-            text.textSize = h * 0.09f; text.textAlign = Paint.Align.CENTER; text.color = Color.DKGRAY
+            text.textSize = h * 0.09f; text.textAlign = Paint.Align.CENTER; text.color = if (night) Color.LTGRAY else Color.DKGRAY
             c.drawText("Waiting for GPS", w / 2f, h / 2f, text)
         } else {
             drawMap(c, w, h, s, pose, nowMs)
@@ -106,6 +120,7 @@ class MapRenderer(private val tiles: TileStore) {
         c.translate(px, py); c.rotate(rotation); c.scale(scale, scale)
         val reach = hypot(maxOf(px, w - px), maxOf(py, h - py)) / scale
         val limit = 1 shl z
+        shownTiles.clear()
         for (ty in floor((y0 - reach) / MapMath.TILE).toInt()..ceil((y0 + reach) / MapMath.TILE).toInt() - 1) {
             if (ty !in 0 until limit) continue
             for (tx in floor((x0 - reach) / MapMath.TILE).toInt()..ceil((x0 + reach) / MapMath.TILE).toInt() - 1) {
@@ -114,7 +129,10 @@ class MapRenderer(private val tiles: TileStore) {
                 // Skip corner tiles that rotation can never bring into view.
                 val nx = 0f.coerceIn(left, left + MapMath.TILE); val ny = 0f.coerceIn(top, top + MapMath.TILE)
                 if (hypot(nx, ny) > reach) continue
-                drawTile(c, z, Math.floorMod(tx, limit), ty, left, top)
+                val x = Math.floorMod(tx, limit)
+                tilePaint.colorFilter = if (night && !tiles.isOffline(z, x, ty)) nightFilter else null
+                drawTile(c, z, x, ty, left, top)
+                if (tiles.isOffline(z, x, ty)) tiles.names(z, x, ty)?.let { shownTiles += it }
             }
         }
         if (s.route != null && go != null) {
@@ -155,6 +173,16 @@ class MapRenderer(private val tiles: TileStore) {
         }
         c.restore()
 
+        if (shownTiles.isNotEmpty()) {
+            val u = h / 100f
+            if (go != null) { avoid[0].set(0f, 0f, 6 * u + minOf(104 * u, w * 0.62f), 42 * u); avoid[1].set(0f, h - 34 * u, 125 * u, h.toFloat()) }
+            else { avoid[0].set(0f, 0f, 48 * u, 38 * u); avoid[1].set(0f, h - 16 * u, if (s.destination != null) 80 * u else 0f, h.toFloat()) }
+            avoid[2].set(w - 55 * u, 0f, w.toFloat(), if (s.warning != null) 28 * u else 16 * u); avoid[3].set(w - 62 * u, h - 7 * u, w.toFloat(), h.toFloat())
+            val world = MapMath.TILE * Math.pow(2.0, zoom)
+            val whole = MapMath.TILE * (1 shl z).toDouble()
+            labels.draw(c, View2d(x0 / whole, y0 / whole, world, rotation, px, py, w, h), shownTiles, zoom, night, avoid)
+        }
+
         c.save()
         c.translate(px, py)
         if (!s.headingUp) c.rotate(heading.toFloat())
@@ -171,7 +199,7 @@ class MapRenderer(private val tiles: TileStore) {
         for (up in 1..4) {
             if (z - up < 0) break
             val bmp = tiles.peek(z - up, x shr up, y shr up) ?: continue
-            val part = size shr up
+            val part = bmp.width shr up
             val sx = (x and ((1 shl up) - 1)) * part; val sy = (y and ((1 shl up) - 1)) * part
             source.set(sx, sy, sx + part, sy + part)
             c.drawBitmap(bmp, source, box, tilePaint)
