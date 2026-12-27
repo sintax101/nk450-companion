@@ -22,8 +22,15 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Put the signing key in place, if the repository has one
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+        run: if [ -n "$SIGNING_KEY_BASE64" ]; then echo "$SIGNING_KEY_BASE64" | base64 -d > app/signing.keystore; fi
       - name: Unit tests and APK
         id: build
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          SIGNING_ALIAS: ${{ secrets.SIGNING_ALIAS }}
         run: |
           set -o pipefail
           ./gradlew --no-daemon --console=plain testDebugUnitTest assembleDebug 2>&1 | tee build.log

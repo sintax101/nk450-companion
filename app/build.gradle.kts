@@ -11,17 +11,19 @@ android {
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0.6.0"
     }
-    // Fixed key for test builds only, so each new APK installs over the last one.
-    signingConfigs {
-        create("test") {
-            storeFile = file("test-signing.keystore")
-            storePassword = "android"
-            keyAlias = "nk450test"
-            keyPassword = "android"
+    // The signing key is never in this repository. With a key, each new APK installs over the last one.
+    // Without a key, Android's own debug key for this computer is used.
+    val key = file("signing.keystore")
+    if (key.exists()) {
+        signingConfigs {
+            create("own") {
+                storeFile = key
+                storePassword = System.getenv("SIGNING_PASSWORD")
+                keyAlias = System.getenv("SIGNING_ALIAS")
+                keyPassword = System.getenv("SIGNING_PASSWORD")
+            }
         }
-    }
-    buildTypes {
-        debug { signingConfig = signingConfigs.getByName("test") }
+        buildTypes { debug { signingConfig = signingConfigs.getByName("own") } }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
