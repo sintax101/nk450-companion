@@ -1,0 +1,28 @@
+name: Copy the offline map
+# Puts the free Mapsforge map file (OpenStreetMap data) in a release, because its own server is slow.
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/map.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Download and check
+        run: |
+          curl -fL --retry 5 --retry-delay 10 -C - -o philippines.map https://download.mapsforge.org/maps/v5/asia/philippines.map
+          head -c 20 philippines.map | grep -q "mapsforge binary OSM"
+          test "$(stat -c %s philippines.map)" -gt 500000000
+          sha256sum philippines.map; ls -l philippines.map
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view offline-map >/dev/null 2>&1 || gh release create offline-map --target "$GITHUB_SHA" --latest=false --title "Offline map of the Philippines" \
+            --notes "Unchanged copy of philippines.map from download.mapsforge.org. Map data (c) OpenStreetMap contributors, Open Database License (ODbL), https://www.openstreetmap.org/copyright. The app downloads it by itself."
+          gh release upload offline-map philippines.map --clobber
