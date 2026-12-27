@@ -45,8 +45,6 @@ class MapDownload : Service() {
         return START_NOT_STICKY
     }
 
-    private var address = FAST
-
     private fun run(metered: Boolean) {
         AppLog.log("[MAP] download started")
         var failures = 0
@@ -61,9 +59,7 @@ class MapDownload : Service() {
                 if (part(this).length() > before) failures = 0
             } catch (e: IOException) {
                 AppLog.log("[MAP] download interrupted at ${part(this).length()}: ${e.message}")
-                failures++; status = "Connection lost, trying again"
-                if (failures == 5 && address == FAST) { address = ORIGINAL; AppLog.log("[MAP] using the original server") }
-                Thread.sleep(3_000)
+                failures++; status = "Connection lost, trying again"; Thread.sleep(3_000)
             }
         }
         if (!stopped) { status = "The download did not finish. Tap Download to continue where it stopped."; AppLog.log("[MAP] download gave up") }
@@ -83,7 +79,7 @@ class MapDownload : Service() {
         val file = part(this)
         val prefs = getSharedPreferences("app", MODE_PRIVATE)
         val have = file.length()
-        val c = net.openConnection(URL(address)) as HttpURLConnection
+        val c = net.openConnection(URL(ADDRESS)) as HttpURLConnection
         try {
             c.connectTimeout = 20_000; c.readTimeout = 30_000
             c.setRequestProperty("User-Agent", TileStore.USER_AGENT)
@@ -143,9 +139,7 @@ class MapDownload : Service() {
     }
 
     companion object {
-        /** A copy of the map on GitHub, which is much faster. The original server is the reserve. */
-        private const val FAST = "https://github.com/sintax101/nk450-companion/releases/download/offline-map/philippines.map"
-        private const val ORIGINAL = "https://download.mapsforge.org/maps/v5/asia/philippines.map"
+        private const val ADDRESS = "https://download.mapsforge.org/maps/v5/asia/philippines.map"
         private const val STOP = "stop"; private const val MOBILE = "mobile"
         @Volatile private var running = false
         /** What to show to the rider, or null when nothing is going on. */

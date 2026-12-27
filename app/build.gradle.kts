@@ -9,7 +9,7 @@ android {
         minSdk = 31
         targetSdk = 36
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.6.1"
+        versionName = "0.6.0"
     }
     // The signing key is never in this repository. With a key, each new APK installs over the last one.
     // Without a key, Android's own debug key for this computer is used.
