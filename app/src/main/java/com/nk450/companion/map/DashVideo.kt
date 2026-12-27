@@ -50,7 +50,7 @@ class DashVideo(
         codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         try {
             codec.configure(format(baseline = true), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        } catch (e: IllegalStateException) { // includes CodecException
+        } catch (e: RuntimeException) { // IllegalArgumentException or CodecException, depending on the phone
             log("[VIDEO] baseline profile refused (${e.message}), using the default")
             codec.reset()
             codec.configure(format(baseline = false), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
