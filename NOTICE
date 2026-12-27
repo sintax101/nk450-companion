@@ -1,0 +1,14 @@
+NK450 Companion
+Licensed under the GNU Affero General Public License v3.0 or later (see LICENSE).
+
+The dash connection code (package com.nk450.companion.dash) and the encoder settings in
+com.nk450.companion.map.DashVideo are derived from OpenCfMoto 2.0.18:
+  Copyright (C) 2026 Alexandru <https://alexandru.rocks> and the OpenCfMoto contributors
+  https://github.com/zanderp/open-cfmoto (AGPL-3.0-or-later)
+
+Map data and tiles: (c) OpenStreetMap contributors, ODbL. https://www.openstreetmap.org/copyright
+
+CFMOTO and MotoPlay are trademarks of their owners. This is an unofficial personal project.
+
+Mapsforge (https://github.com/mapsforge/mapsforge), LGPL-3.0, draws the offline map.
+The offline map file comes from download.mapsforge.org and contains OpenStreetMap data, (c) OpenStreetMap contributors, ODbL.
