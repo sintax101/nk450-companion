@@ -178,7 +178,7 @@ class MainActivity : ComponentActivity() {
         if (RideService.instance != null || saved == null) dialog.setPositiveButton("Navigate") { _, _ -> setDestination(p); if (RideService.instance == null) start(null) }
         else dialog.setPositiveButton("Connect to dash") { _, _ -> setDestination(p); start(saved) }
             .setNeutralButton("Phone only") { _, _ -> setDestination(p); start(null) }
-        dialog.setNegativeButton("Cancel", null).show()
+        dialog.setNegativeButton("Cancel", null).let(::only)
     }
 
     private val refresh = object : Runnable {
@@ -226,8 +226,15 @@ class MainActivity : ComponentActivity() {
             p.name + far + if (p.detail.isEmpty()) "" else "\n" + p.detail
         }
         AlertDialog.Builder(this).setTitle(title)
-            .setItems(rows.toTypedArray()) { _, i -> confirm(places[i]) }.setNegativeButton("Cancel", null).show()
+            .setItems(rows.toTypedArray()) { _, i -> confirm(places[i]) }.setNegativeButton("Cancel", null).let(::only)
     }
+
+    private var question: AlertDialog? = null
+
+    /** Shows one dialog at a time, so a newly shared place replaces the previous question. */
+    private fun only(b: AlertDialog.Builder) { question?.dismiss(); question = b.show() }
+
+    override fun onDestroy() { question?.dismiss(); super.onDestroy() }
 
     private fun setDestination(p: Place?) {
         RideService.navigateTo(p)

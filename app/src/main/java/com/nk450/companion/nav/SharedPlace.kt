@@ -37,9 +37,13 @@ data class SharedPlace(val name: String, val address: String, val at: LatLon?, v
             val link = LINK.find(t)?.value
             val lines = t.replace(LINK, "").lines().map { it.trim() }.filter { it.isNotEmpty() }
             val fromLink = link?.let(::readLink)
-            val name = lines.firstOrNull() ?: fromLink?.name.orEmpty()
+            // A single line such as "Name, street, town" holds the address too.
+            val first = lines.firstOrNull().orEmpty()
+            val oneLine = lines.size == 1 && ',' in first
+            val name = (if (oneLine) first.substringBefore(',').trim() else first).ifEmpty { fromLink?.name.orEmpty() }
             if (name.isEmpty() && fromLink?.at == null && link == null) return null
-            val address = lines.drop(1).joinToString(", ").ifEmpty { fromLink?.address.orEmpty() }
+            val own = if (oneLine) first.substringAfter(',').trim() else lines.drop(1).joinToString(", ")
+            val address = own.ifEmpty { fromLink?.address.orEmpty() }
             return SharedPlace(name, address, fromLink?.at, link)
         }
 
