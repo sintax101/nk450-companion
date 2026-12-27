@@ -21,7 +21,7 @@ class TripsPage(private val a: MainActivity) {
         val month = trips.filter { it.start >= Format.monthStart(System.currentTimeMillis()) }
         val spent = db.fills().filter { it.time >= Format.monthStart(System.currentTimeMillis()) }.sumOf { it.cost }
         card("This month: ${Format.km(month.sumOf { it.meters })}",
-            "${month.size} trips, ${Format.length(month.sumOf { it.movingMs })} riding" + if (spent > 0) "\nFuel: ${Format.whole(spent)}" else "")
+            "${month.size} ${if (month.size == 1) "trip" else "trips"}, ${Format.length(month.sumOf { it.movingMs })} riding" + if (spent > 0) "\nFuel: ${Format.whole(spent)}" else "")
         val parked = a.prefs.getString("parked", null)?.split("|")
         if (parked != null) card("Where I parked", "${Format.day(parked[2].toLong())}, ${Format.time(parked[2].toLong())}. Tap to open it in your map app.") {
             a.open(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${parked[0]},${parked[1]}(My 450NK)")), "No map app found")

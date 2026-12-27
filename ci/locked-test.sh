@@ -48,7 +48,7 @@ adb shell input keyevent KEYCODE_WAKEUP; sleep 1; adb shell wm dismiss-keyguard;
 adb exec-out screencap -p > out/4-arrived.png
 tap "=Stop"; sleep 3
 tap "=Trips"; sleep 8; adb exec-out screencap -p > out/5-trips.png
-tap "riding"; tap " min riding"; sleep 8; adb exec-out screencap -p > out/6-trip.png
+tap " km, "; sleep 8; adb exec-out screencap -p > out/6-trip.png
 adb shell input keyevent KEYCODE_BACK; sleep 1
 fill() { # odometer, liters, price
   tap "=Add a fill-up"; sleep 2
