@@ -49,6 +49,13 @@ class TripActivity : ComponentActivity() {
         if (trip.from != null) page.card("${trip.from} to ${trip.to}", "")
         page.card("${Format.length(trip.movingMs)} riding", "${Format.length(trip.end - trip.start)} in total with stops")
         page.card("Average ${Math.round(trip.averageKmh)} km/h", "Top speed ${Math.round(trip.maxMps * 3.6)} km/h, by GPS")
+        if (trip.batteryStart > 0) {
+            val used = trip.batteryStart - trip.batteryEnd
+            val hours = (trip.end - trip.start) / 3_600_000.0
+            page.card(if (trip.charged) "Phone was charging" else "Battery used: $used%",
+                "From ${trip.batteryStart}% to ${trip.batteryEnd}%" + (if (!trip.charged && hours > 0.25) ", about ${Math.round(used / hours)}% per hour" else "") +
+                    if (trip.dash) "\nMap was on the dash" else "\nPhone only, dash not connected")
+        }
         page.button("Share as GPX") { share(trip, points) }
         page.button("Delete this trip") { ask("Delete this trip?", "This cannot be undone. Your odometer estimate stays the same.", "Delete") { db.delete(trip.id); finish() } }
         ViewCompat.setOnApplyWindowInsetsListener(page) { v, i ->

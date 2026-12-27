@@ -36,6 +36,7 @@ import com.nk450.companion.dash.FrameSource
 import com.nk450.companion.dash.QrData
 import com.nk450.companion.data.Fuel
 import com.nk450.companion.data.RideDb
+import com.nk450.companion.data.Upkeep
 import com.nk450.companion.map.DashVideo
 import com.nk450.companion.map.LatLon
 import com.nk450.companion.map.MapMath
@@ -43,6 +44,7 @@ import com.nk450.companion.map.MapRenderer
 import com.nk450.companion.map.MapState
 import com.nk450.companion.map.Place
 import com.nk450.companion.map.Pose
+import com.nk450.companion.map.RideNumbers
 import com.nk450.companion.map.Sun
 import com.nk450.companion.map.TileStore
 import com.nk450.companion.nav.Navigator
@@ -109,7 +111,9 @@ class RideService : Service(), FrameSource {
         renderer = MapRenderer(tiles)
         db = RideDb.get(this)
         db.tidy()
-        val power = getSystemService(BatteryManager::class.java)
+        loadGoal(this)
+        power = getSystemService(BatteryManager::class.java)
+        handlebar = Handlebar(this, handler) { when (it) { Handlebar.Button.UP -> zoom(1); Handlebar.Button.DOWN -> zoom(-1); Handlebar.Button.ENTER -> nextScreen() } }
         trips = TripRecorder(db, { power.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) }, { power.isCharging }, ::dashConnected)
         wifi = BikeWifi(this, AppLog::log)
         server = DashServer(this, this, AppLog::log) { status = it }
@@ -144,6 +148,13 @@ class RideService : Service(), FrameSource {
             status = "Running on the phone, dash not connected"
         }
         handler.postDelayed(watchdog, 2_000)
+        useHandlebar(getSharedPreferences("app", MODE_PRIVATE).getBoolean("handlebar", false))
+        handler.post {
+            val odo = db.odometerKm()
+            val due = db.tasks().filter { Upkeep(it, odo, System.currentTimeMillis()).due }
+            upkeep = if (due.isEmpty()) null else if (due.size == 1) "DUE: ${due[0].name.take(16)}" else "${due.size} JOBS DUE"
+            upkeepUntil = SystemClock.elapsedRealtime() + 60_000
+        }
         AppLog.log("[RIDE] started dash=${qr != null} auto=${intent.getBooleanExtra(EXTRA_AUTO, false)}")
         return START_NOT_STICKY
     }
@@ -185,8 +196,28 @@ class RideService : Service(), FrameSource {
     private fun state(now: Long): MapState {
         val p = pose
         return MapState(p, track, headingUp, destination?.at, p != null && now - p.timeMs > 5_000,
-            navigator?.route, progress, routeNote, rangeKm?.takeIf { it < LOW_FUEL_KM }?.let { "FUEL ~${it.toInt()} km" }, isNight(p))
+            navigator?.route, progress, routeNote, rangeKm?.takeIf { it < LOW_FUEL_KM }?.let { "FUEL ~${it.toInt()} km" } ?: upkeep?.takeIf { now < upkeepUntil },
+            isNight(p), if (now < zoomUntil) zoomBy else 0.0, if (rideScreen) RideNumbers(tripMeters ?: 0.0, rangeKm, power.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)) else null)
     }
+
+    // ---- rider's controls, from the handlebar or the phone ----
+
+    private lateinit var power: BatteryManager
+    private lateinit var handlebar: Handlebar
+    @Volatile private var zoomBy = 0.0
+    @Volatile private var zoomUntil = 0L
+    @Volatile private var rideScreen = false
+    @Volatile private var upkeep: String? = null
+    @Volatile private var upkeepUntil = 0L
+
+    /** Moves the zoom for two minutes. After that the automatic zoom is back. */
+    fun zoom(steps: Int) {
+        val now = SystemClock.elapsedRealtime()
+        zoomBy = ((if (now < zoomUntil) zoomBy else 0.0) + steps * 0.7).coerceIn(-2.8, 2.1); zoomUntil = now + 120_000
+    }
+    fun nextScreen() { rideScreen = !rideScreen; AppLog.log("[KEYS] screen ${if (rideScreen) "ride" else "map"}") }
+    fun useHandlebar(on: Boolean) = handler.post { if (on) handlebar.start() else handlebar.stop() }
+    fun fuel(at: LatLon, done: (List<Place>) -> Unit) = tiles.fuel(at, done)
 
     private var nightUntil = 0L
     private var dark = false
@@ -315,8 +346,11 @@ class RideService : Service(), FrameSource {
             val goal = destination
             handler.postDelayed({
                 if (destination == goal) {
-                    getSharedPreferences("app", MODE_PRIVATE).edit().remove("goal").apply()
-                    navigateTo(null)
+                    // After a stop such as a gas station, the ride goes on to the real destination.
+                    val next = afterwards
+                    saveGoal(this, next, null)
+                    AppLog.log("[NAV] ${if (next == null) "done" else "continuing to the destination"}")
+                    navigateTo(next)
                 }
             }, 45_000)
         }
@@ -397,7 +431,7 @@ class RideService : Service(), FrameSource {
         unregisterReceiver(screen)
         locations.removeUpdates(gps)
         handler.removeCallbacksAndMessages(null)
-        handler.post { if (trips.finish()) tripEnded() }
+        handler.post { handlebar.stop(); if (trips.finish()) tripEnded() }
         disconnect()
         synchronized(videoLock) { video?.stop(); video = null }
         routeWorker.shutdownNow()
@@ -426,7 +460,24 @@ class RideService : Service(), FrameSource {
         @Volatile var avoidExpressways = false
             private set
 
-        fun navigateTo(place: Place?) { destination = place; instance?.let { s -> s.handler.post { s.restartRoute() } } }
+        /** Where to go after [destination] when that is only a stop on the way. */
+        @Volatile var afterwards: Place? = null
+            private set
+
+        private fun write(p: Place?) = p?.let { "${it.at.lat}|${it.at.lon}|${it.name}" }
+        private fun read(s: String?): Place? {
+            val (lat, lon, name) = s?.split("|", limit = 3)?.takeIf { it.size == 3 } ?: return null
+            return Place(name, "", LatLon(lat.toDoubleOrNull() ?: return null, lon.toDoubleOrNull() ?: return null))
+        }
+        fun saveGoal(c: Context, goal: Place?, then: Place?) =
+            c.getSharedPreferences("app", MODE_PRIVATE).edit().putString("goal", write(goal)).putString("then", write(then)).apply()
+        /** After Android restarted the app, the last destination is used again. */
+        fun loadGoal(c: Context) {
+            val prefs = c.getSharedPreferences("app", MODE_PRIVATE)
+            if (destination == null) read(prefs.getString("goal", null))?.let { navigateTo(it, read(prefs.getString("then", null))) }
+        }
+
+        fun navigateTo(place: Place?, then: Place? = null) { afterwards = then; destination = place; instance?.let { s -> s.handler.post { s.restartRoute() } } }
         fun avoidExpressways(on: Boolean) { avoidExpressways = on; instance?.let { s -> s.handler.post { s.restartRoute() } } }
         @Volatile var frames = 0L
             private set

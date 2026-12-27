@@ -60,6 +60,10 @@ class TileStore(private val context: Context, private val log: (String) -> Unit)
 
     fun isOffline(z: Int, x: Int, y: Int) = offline?.covers(z, x, y) == true
     private fun key(z: Int, x: Int, y: Int) = if (isOffline(z, x, y)) "${if (night) "n" else "d"}$z-$x-$y" else "$z-$x-$y"
+    /** Gas stations from the offline map, delivered on another thread. Empty without an offline map. */
+    fun fuel(at: LatLon, done: (List<Place>) -> Unit) = painter.execute {
+        done(try { offline?.fuel(at).orEmpty() } catch (e: RuntimeException) { log("[MAP] fuel: $e"); emptyList() })
+    }
     fun names(z: Int, x: Int, y: Int): TileNames? = names.get("$z-$x-$y")
 
     /** The tile if it is in memory. Otherwise starts loading it and returns null. */
@@ -124,7 +128,7 @@ class TileStore(private val context: Context, private val log: (String) -> Unit)
     }
 
     companion object {
-        const val USER_AGENT = "NK450Companion/0.5 (personal project; github.com/sintax101/nk450-companion)"
+        const val USER_AGENT = "NK450Companion/0.6 (personal project; github.com/sintax101/nk450-companion)"
         private const val MAX_AGE_MS = 14L * 24 * 3600 * 1000
     }
 }

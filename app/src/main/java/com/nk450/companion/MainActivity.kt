@@ -11,9 +11,12 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
@@ -37,6 +40,7 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.nk450.companion.dash.QrData
 import com.nk450.companion.data.RideDb
 import com.nk450.companion.map.LatLon
+import com.nk450.companion.map.MapDownload
 import com.nk450.companion.map.MapMath
 import com.nk450.companion.map.OfflineMap
 import com.nk450.companion.map.Place
@@ -44,11 +48,14 @@ import com.nk450.companion.map.PlaceSearch
 import com.nk450.companion.ride.AutoStart
 import com.nk450.companion.ride.RideService
 import com.nk450.companion.ui.BikePage
+import com.nk450.companion.ui.Field
 import com.nk450.companion.ui.Ink
 import com.nk450.companion.ui.Page
 import com.nk450.companion.ui.TripsPage
 import com.nk450.companion.ui.ask
+import com.nk450.companion.ui.bigButton
 import com.nk450.companion.ui.dp
+import com.nk450.companion.ui.form
 import com.nk450.companion.ui.tabBar
 import com.nk450.companion.ui.toast
 import com.nk450.companion.nav.Navigator
@@ -108,9 +115,7 @@ class MainActivity : ComponentActivity() {
         setContentView(root)
         ridePage = buildRide(); setupPage = buildSetup()
         show(savedInstanceState?.getInt("tab") ?: 0)
-        prefs.getString("goal", null)?.split("|", limit = 3)?.let { (lat, lon, name) ->
-            if (RideService.destination == null) RideService.navigateTo(Place(name, "", LatLon(lat.toDouble(), lon.toDouble())))
-        }
+        RideService.loadGoal(this)
         showDestination()
         if (savedInstanceState == null) receive(intent)
     }
@@ -147,6 +152,8 @@ class MainActivity : ComponentActivity() {
             setOnEditorActionListener { _, _, _ -> search(text.toString()); true }
         }
         button("Search") { search(query.text.toString()) }
+        pair("Home", "Work", { special(RideDb.HOME, "Home") }, { special(RideDb.WORK, "Work") })
+        pair("Saved places", "Gas stations", { showSaved() }, { findFuel() })
         goal = label(16f)
         traffic = button("Check traffic in Google Maps") {
             RideService.destination?.at?.let { d ->
@@ -155,18 +162,25 @@ class MainActivity : ComponentActivity() {
                 catch (_: ActivityNotFoundException) { open(Intent(Intent.ACTION_VIEW, link), "Google Maps is not installed") }
             }
         }
+        keep = button("Save this place") { savePlace() }
         button("Clear destination") { setDestination(null) }
         label(13f, Color.LTGRAY, "Or find a place in Google Maps, tap Share and choose \"Navigate on my 450NK\".")
         heading("Dash")
         button("Connect to my dash", main = true) { connect() }
         button("Use on the phone only") { start(null) }
+        screens = LinearLayout(this@MainActivity).apply {
+            for ((t, f) in listOf<Pair<String, (RideService) -> Unit>>("Zoom in" to { it.zoom(1) }, "Zoom out" to { it.zoom(-1) }, "Next screen" to { it.nextScreen() }))
+                addView(bigButton(t, false) { RideService.instance?.let(f) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        col.addView(screens)
         button("Stop") { stopService(Intent(this@MainActivity, RideService::class.java)) }
     }
 
     private lateinit var autoText: TextView
     private lateinit var mapText: TextView
     private lateinit var traffic: View
-    private var mapWasReady = false
+    private lateinit var keep: View
+    private lateinit var screens: View
 
     private fun buildSetup() = Page(this).apply {
         title("Setup")
@@ -189,6 +203,9 @@ class MainActivity : ComponentActivity() {
         switch("Avoid expressways and tolls", RideService.avoidExpressways) { RideService.avoidExpressways(it); prefs.edit().putBoolean("avoid", it).apply() }
         switch("Look up place names for trips", prefs.getBoolean("names", true)) { prefs.edit().putBoolean("names", it).apply() }
         label(13f, Ink.soft, "Trips stay on this phone. Place names are looked up by sending only the start and end position to the OpenStreetMap search service.")
+        heading("Handlebar buttons (experimental)")
+        switch("Use the handlebar buttons", prefs.getBoolean("handlebar", false)) { prefs.edit().putBoolean("handlebar", it).apply(); RideService.instance?.useHandlebar(it) }
+        label(13f, Ink.soft, "Up and down zoom, enter switches between map and ride screen. The bike sends its buttons as Bluetooth volume, so while this is on you cannot change the media volume, and volume buttons on your intercom count as presses too. Test it parked first.")
         heading("Your records")
         button("Save a backup") { saveBackup.launch("nk450-backup.db") }
         button("Restore a backup") {
@@ -213,11 +230,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun downloadMap() {
-        if (RideService.instance != null && OfflineMap.ready(this)) return toast("Stop the ride first")
+        if (RideService.instance != null && OfflineMap.ready(this)) return toast("Stop the ride before updating the map")
         AlertDialog.Builder(this).setTitle("Download the Philippines map?")
             .setMessage("About 590 MB, made from OpenStreetMap. It includes all of Luzon and gives you a cleaner map that works without signal.")
-            .setPositiveButton("Wi-Fi only") { _, _ -> OfflineMap.download(this, false) }
-            .setNeutralButton("Use mobile data too") { _, _ -> OfflineMap.download(this, true) }
+            .setPositiveButton("Wi-Fi only") { _, _ -> MapDownload.start(this, false) }
+            .setNeutralButton("Use mobile data too") { _, _ -> MapDownload.start(this, true) }
             .setNegativeButton("Cancel", null).let(::only)
     }
 
@@ -314,6 +331,8 @@ class MainActivity : ComponentActivity() {
         dialog.setNegativeButton("Cancel", null).let(::only)
     }
 
+    // Not a view, because views that are off screen do not run delayed work.
+    private val ticker = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
         override fun run() {
             val service = RideService.instance
@@ -321,21 +340,18 @@ class MainActivity : ComponentActivity() {
             showDestination()
             if (tab == 3) {
                 showAutoStart()
-                mapText.text = OfflineMap.finish(this@MainActivity)
-                val ready = OfflineMap.ready(this@MainActivity)
-                if (ready && !mapWasReady) RideService.instance?.reopenMap()
-                mapWasReady = ready
+                mapText.text = OfflineMap.state(this@MainActivity)
             }
             picture.visibility = if (service == null) View.GONE else View.VISIBLE
             service?.picture()?.let(picture::setImageBitmap)
             service?.report?.lastResult?.let { prefs.edit().putString("result", it).apply() }
             result.text = prefs.getString("result", null) ?: "None yet. Start the map, lock the phone for a minute, then unlock it."
             if (tab == 3) logs.text = AppLog.tail(40)
-            picture.postDelayed(this, 700)
+            ticker.postDelayed(this, 700)
         }
     }
-    override fun onResume() { super.onResume(); refresh.run(); if (tab == 1 || tab == 2) show(tab) }
-    override fun onPause() { picture.removeCallbacks(refresh); super.onPause() }
+    override fun onResume() { super.onResume(); ticker.removeCallbacks(refresh); refresh.run(); if (tab == 1 || tab == 2) show(tab) }
+    override fun onPause() { ticker.removeCallbacks(refresh); super.onPause() }
 
     private fun start(qr: String?) = withPermissions {
         startForegroundService(Intent(this, RideService::class.java)
@@ -376,10 +392,86 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() { question?.dismiss(); super.onDestroy() }
 
-    private fun setDestination(p: Place?) {
+    // ---- saved places and gas ----
+
+    private fun special(kind: String, name: String) {
+        val known = RideDb.get(this).places().firstOrNull { it.kind == kind }?.place
+        val here = position()
+        val options = buildList<Pair<String, () -> Unit>> {
+            if (known != null) add("Navigate to $name" to { confirm(known) })
+            RideService.destination?.let { d -> add("Set $name to \"${d.name}\"" to { store(kind, name, d.at) }) }
+            if (here != null) add("Set $name to where I am now" to { store(kind, name, here) })
+        }
+        if (options.isEmpty()) return toast("Search for your $name first, then tap this button again to save it.")
+        AlertDialog.Builder(this).setTitle(name).setItems(options.map { it.first }.toTypedArray()) { _, i -> options[i].second() }
+            .setNegativeButton("Cancel", null).let(::only)
+    }
+    private fun store(kind: String, name: String, at: LatLon) { RideDb.get(this).savePlace(kind, Place(name, "", at)); toast("$name saved") }
+
+    private fun savePlace() {
+        val d = RideService.destination ?: return
+        form("Save this place", listOf(Field("Name", d.name, number = false))) { v, _ ->
+            if (v[0].isEmpty()) return@form "Type a name"
+            RideDb.get(this).savePlace(RideDb.FAVORITE, Place(v[0], d.detail, d.at)); toast("Saved"); null
+        }
+    }
+
+    private fun showSaved() {
+        val all = RideDb.get(this).places().filter { it.kind == RideDb.FAVORITE || it.kind == RideDb.RECENT }.sortedBy { it.kind != RideDb.FAVORITE }
+        if (all.isEmpty()) return toast("Nothing here yet. Places you navigate to appear here.")
+        val rows = all.map { (if (it.kind == RideDb.FAVORITE) "\u2605 " else "") + it.place.name + if (it.place.detail.isEmpty()) "" else "\n" + it.place.detail }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Saved and recent places").setItems(rows) { _, i -> confirm(all[i].place) }
+            .setNeutralButton("Remove some") { _, _ ->
+                val marked = BooleanArray(all.size)
+                AlertDialog.Builder(this).setTitle("Remove").setMultiChoiceItems(rows, marked) { _, i, on -> marked[i] = on }
+                    .setPositiveButton("Remove") { _, _ -> all.forEachIndexed { i, p -> if (marked[i]) RideDb.get(this).deletePlace(p.id) } }
+                    .setNegativeButton("Cancel", null).let(::only)
+            }.setNegativeButton("Cancel", null).let(::only)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun position(): LatLon? = RideService.instance?.position() ?: if (!allowed(Manifest.permission.ACCESS_FINE_LOCATION)) null else
+        getSystemService(LocationManager::class.java).let { m -> m.allProviders.mapNotNull { m.getLastKnownLocation(it) }.maxByOrNull { it.time } }
+            ?.let { LatLon(it.latitude, it.longitude) }
+
+    private fun findFuel() = withPermissions {
+        val here = position()
+        if (here == null) toast("Your position is not known yet. Start the map first.") else {
+            toast("Looking for gas stations")
+            val online = {
+                thread {
+                    val found = try { PlaceSearch.fuel(here) { u -> RideService.instance?.open(u) ?: u.openConnection() } }
+                        catch (e: Exception) { AppLog.log("[FUEL] search failed: ${e.javaClass.simpleName}"); null }
+                    runOnUiThread { showFuel(found, here) }
+                }
+            }
+            val service = RideService.instance
+            if (service == null) online() else service.fuel(here) { list -> if (list.isEmpty()) online() else runOnUiThread { showFuel(list, here) } }
+        }
+    }
+
+    private fun showFuel(found: List<Place>?, here: LatLon) {
+        if (isDestroyed) return
+        if (found == null) return toast("Search failed. Check mobile data and try again.")
+        if (found.isEmpty()) return toast("No gas station found on the map near you.")
+        AppLog.log("[FUEL] ${found.size} stations")
+        val near = found.take(12)
+        AlertDialog.Builder(this).setTitle("Gas stations, straight line distance")
+            .setItems(near.map { "${it.name}  ${String.format(Locale.US, "%.1f km", MapMath.distance(here, it.at) / 1000)}" }.toTypedArray()) { _, i ->
+                val stop = near[i]
+                val last = RideService.afterwards ?: RideService.destination
+                if (last == null || RideService.instance?.progress?.arrived == true) confirm(stop)
+                else AlertDialog.Builder(this).setTitle(stop.name).setMessage("You are going to ${last.name}.")
+                    .setPositiveButton("Stop here, then continue") { _, _ -> setDestination(stop, last) }
+                    .setNeutralButton("Go here only") { _, _ -> setDestination(stop) }.setNegativeButton("Cancel", null).let(::only)
+            }.setNegativeButton("Cancel", null).let(::only)
+    }
+
+    private fun setDestination(p: Place?, then: Place? = null) {
         if (p != null) show(0)
-        RideService.navigateTo(p)
-        prefs.edit().putString("goal", p?.let { "${it.at.lat}|${it.at.lon}|${it.name}" }).apply()
+        RideService.navigateTo(p, then)
+        RideService.saveGoal(this, p, then)
+        if (p != null && then == null) RideDb.get(this).savePlace(RideDb.RECENT, p)
         AppLog.log("[DEST] ${if (p == null) "cleared" else "set"}")
         showDestination()
     }
@@ -388,7 +480,9 @@ class MainActivity : ComponentActivity() {
         val p = RideService.instance?.progress
         val rest = when { p == null -> ""; p.arrived -> "\nArrived"; else -> "\n${Navigator.distance(p.metersLeft)}, ${Navigator.duration(p.secondsLeft)}" }
         traffic.visibility = if (RideService.destination == null) View.GONE else View.VISIBLE
-        goal.text = "Destination: ${RideService.destination?.name ?: "none"}$rest"
+        keep.visibility = traffic.visibility
+        screens.visibility = if (RideService.instance == null) View.GONE else View.VISIBLE
+        goal.text = "Destination: ${RideService.destination?.name ?: "none"}$rest" + (RideService.afterwards?.let { "\nThen: ${it.name}" } ?: "")
     }
 
     private fun scan() {

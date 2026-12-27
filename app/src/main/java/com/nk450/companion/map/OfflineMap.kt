@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package com.nk450.companion.map
 
-import android.app.DownloadManager
 import android.content.Context
 import android.graphics.Bitmap
-import android.net.Uri
 import com.nk450.companion.AppLog
 import org.mapsforge.core.model.Tile
 import org.mapsforge.map.android.graphics.AndroidGraphicFactory
@@ -57,22 +55,29 @@ class OfflineMap private constructor(context: Context, file: File) {
         return TileNames(roads, points)
     }
 
+    /** Gas stations in about 10 km around a position, from the map file. */
+    fun fuel(at: LatLon): List<Place> {
+        val z = 14
+        val x = (MapMath.worldX(at.lon, z) / MapMath.TILE).toInt(); val y = (MapMath.worldY(at.lat, z) / MapMath.TILE).toInt()
+        val data = map.readPoiData(Tile(x - 4, y - 4, z.toByte(), SIZE), Tile(x + 4, y + 4, z.toByte(), SIZE)) ?: return emptyList()
+        return data.pois.filter { p -> p.tags.any { it.key == "amenity" && it.value == "fuel" } }.map { p ->
+            Place(p.tags.firstOrNull { it.key == "name" }?.value?.let(::short) ?: "Gas station", "", LatLon(p.position.latitude, p.position.longitude))
+        }.distinctBy { it.at }.sortedBy { MapMath.distance(it.at, at) }
+    }
+
     fun close() = map.close()
 
     companion object {
         const val SIZE = 512
-        private const val ADDRESS = "https://download.mapsforge.org/maps/v5/asia/philippines.map"
         private val RANKS = listOf("motorway", "trunk", "primary", "secondary", "tertiary")
 
         /** File names can carry several languages after a separator. Only the first is shown. */
         fun short(name: String) = name.substringBefore('\r').substringBefore('\b').trim()
 
-        fun file(c: Context) = File(c.getExternalFilesDir(null), "philippines.map")
-        private fun fresh(c: Context) = File(c.getExternalFilesDir(null), "philippines.download")
+        fun file(c: Context) = File(c.filesDir, "philippines.map")
         fun ready(c: Context) = file(c).length() > 0
 
         fun open(c: Context): OfflineMap? {
-            finish(c)
             if (!ready(c)) return null
             return try {
                 AndroidGraphicFactory.createInstance(c.applicationContext)
@@ -80,52 +85,8 @@ class OfflineMap private constructor(context: Context, file: File) {
             } catch (e: MapFileException) { AppLog.log("[MAP] offline map unreadable: ${e.message}"); null }
         }
 
-        /** Android's own download service continues after interruptions and while the app is closed. */
-        fun download(c: Context, mobileData: Boolean) {
-            val dm = c.getSystemService(DownloadManager::class.java)
-            val prefs = c.getSharedPreferences("app", Context.MODE_PRIVATE)
-            cancel(c)
-            fresh(c).delete()
-            val id = dm.enqueue(DownloadManager.Request(Uri.parse(ADDRESS)).setTitle("Philippines map for NK450 Companion")
-                .setDestinationInExternalFilesDir(c, null, "philippines.download").setAllowedOverMetered(mobileData).setAllowedOverRoaming(false))
-            prefs.edit().putLong("mapDownload", id).apply()
-            AppLog.log("[MAP] download started")
-        }
-
-        fun cancel(c: Context) {
-            val prefs = c.getSharedPreferences("app", Context.MODE_PRIVATE)
-            prefs.getLong("mapDownload", -1).takeIf { it >= 0 }?.let { c.getSystemService(DownloadManager::class.java).remove(it) }
-            prefs.edit().remove("mapDownload").apply()
-        }
-
-        /** Puts a completed download into use. Returns what to show to the rider. */
-        fun finish(c: Context): String {
-            val prefs = c.getSharedPreferences("app", Context.MODE_PRIVATE)
-            val id = prefs.getLong("mapDownload", -1)
-            val now = if (ready(c)) "Ready, ${file(c).length() / 1_000_000} MB. The map works without signal." else "Not downloaded. The map needs mobile data."
-            if (id < 0) return now
-            c.getSystemService(DownloadManager::class.java).query(DownloadManager.Query().setFilterById(id)).use { q ->
-                if (q == null || !q.moveToFirst()) { prefs.edit().remove("mapDownload").apply(); return now }
-                fun long(name: String) = q.getLong(q.getColumnIndexOrThrow(name))
-                when (long(DownloadManager.COLUMN_STATUS).toInt()) {
-                    DownloadManager.STATUS_SUCCESSFUL -> {
-                        val good = try { MapFile(fresh(c)).close(); true } catch (e: MapFileException) { AppLog.log("[MAP] bad download: ${e.message}"); false }
-                        // Keep the file before telling Android to forget the download, which would delete it.
-                        if (good) { file(c).delete(); fresh(c).renameTo(file(c)); AppLog.log("[MAP] offline map ready, ${file(c).length()} bytes") }
-                        prefs.edit().remove("mapDownload").apply()
-                        return if (good) "Ready. The map works without signal." else "The download was damaged. Please try again."
-                    }
-                    DownloadManager.STATUS_FAILED -> {
-                        AppLog.log("[MAP] download failed: ${long(DownloadManager.COLUMN_REASON)}")
-                        cancel(c); return "The download failed. Check free space and internet, then try again."
-                    }
-                    DownloadManager.STATUS_PAUSED -> return "Download waiting for a connection. It continues by itself."
-                    else -> {
-                        val all = long(DownloadManager.COLUMN_TOTAL_SIZE_BYTES); val done = long(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
-                        return if (all > 0) "Downloading: ${done * 100 / all}% of ${all / 1_000_000} MB" else "Download starting"
-                    }
-                }
-            }
-        }
+        /** One line for the Setup page. */
+        fun state(c: Context) = MapDownload.status ?: if (ready(c)) "Ready, ${file(c).length() / 1_000_000} MB. The map works without signal."
+            else "Not downloaded. The map needs mobile data."
     }
 }

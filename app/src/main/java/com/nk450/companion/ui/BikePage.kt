@@ -6,6 +6,8 @@ import com.nk450.companion.MainActivity
 import com.nk450.companion.data.Fill
 import com.nk450.companion.data.Fuel
 import com.nk450.companion.data.RideDb
+import com.nk450.companion.data.Task
+import com.nk450.companion.data.Upkeep
 
 class BikePage(private val a: MainActivity) {
     private val db = RideDb.get(a)
@@ -18,6 +20,13 @@ class BikePage(private val a: MainActivity) {
         val fuel = Fuel(db.fills())
         card(if (odo == null) "Set your odometer" else "Odometer: ${Format.whole(odo)} km",
             if (odo == null) "Tap to type the reading from your dash. Recorded trips are added to it." else "Estimated from your trips. Tap to correct it.") { askOdometer() }
+
+        heading("Maintenance")
+        for (t in db.tasks()) {
+            val u = Upkeep(t, odo, System.currentTimeMillis())
+            card(t.name, u.words(), if (u.due) Ink.warn else if (u.soon) Ink.accent else android.graphics.Color.WHITE) { taskMenu(t) }
+        }
+        button("Add a maintenance reminder") { askTask(null) }
 
         heading("Fuel")
         val kml = fuel.kmPerLiter
@@ -36,6 +45,30 @@ class BikePage(private val a: MainActivity) {
                 a.ask("Delete this fill-up?", "${Format.two(f.liters)} L on ${Format.day(f.time)}", "Delete") { db.deleteFill(f.id); again() }
             }
         }
+    }
+
+    private fun taskMenu(t: Task) = android.app.AlertDialog.Builder(a).setTitle(t.name)
+        .setItems(arrayOf("I did this now", "Change", "Delete")) { _, i ->
+            when (i) {
+                0 -> { db.saveTask(t.copy(lastKm = db.odometerKm() ?: t.lastKm, lastTime = System.currentTimeMillis())); again() }
+                1 -> askTask(t)
+                else -> { db.deleteTask(t.id); again() }
+            }
+        }.setNegativeButton("Cancel", null).show()
+
+    private fun askTask(t: Task?) = a.form(if (t == null) "New reminder" else "Change reminder", listOf(
+        Field("What, for example Chain lube or Engine oil", t?.name.orEmpty(), number = false),
+        Field("Every how many km (0 for never)", t?.everyKm?.toString().orEmpty()),
+        Field("Every how many days (0 for never)", t?.everyDays?.toString().orEmpty()),
+        Field("Last done at odometer, km", (t?.lastKm ?: db.odometerKm())?.let { Math.round(it).toString() }.orEmpty())),
+        note = "Take the intervals from your owner's manual.") { v, _ ->
+        val km = if (v[1].isEmpty()) 0.0 else Format.number(v[1]) ?: return@form "Type the km as a number"
+        val days = if (v[2].isEmpty()) 0.0 else Format.number(v[2]) ?: return@form "Type the days as a number"
+        val last = if (v[3].isEmpty()) 0.0 else Format.number(v[3]) ?: return@form "Type the odometer as a number"
+        if (v[0].isEmpty()) return@form "Type a name"
+        if (km < 1 && days < 1) return@form "Set km, days or both"
+        if (km > 100_000 || days > 3_650) return@form "That interval is too long"
+        db.saveTask(Task(t?.id ?: 0, v[0], km.toInt(), days.toInt(), last, t?.lastTime ?: System.currentTimeMillis())); again(); null
     }
 
     private fun askOdometer() = a.form("Odometer", listOf(Field("Reading on the dash, km", db.odometerKm()?.let { Math.round(it).toString() }.orEmpty()))) { v, _ ->

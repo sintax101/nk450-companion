@@ -28,7 +28,7 @@ sleep 5
 adb shell am start -W -n $PKG/.MainActivity
 sleep 4
 tap "=Setup"; sleep 2; tap "=Download the offline map"; sleep 2; tap "=Wi-Fi only"
-for i in $(seq 80); do sleep 6; adb shell run-as $PKG cat files/logs/nk450-log.txt | grep -qE "offline map ready|download failed|bad download" && break; done
+for i in $(seq 80); do sleep 6; adb shell input keyevent KEYCODE_WAKEUP; adb shell run-as $PKG cat files/logs/nk450-log.txt | grep -qE "offline map ready|download gave up|bad download" && break; done
 adb exec-out screencap -p > out/0-setup-map.png
 tap "=Ride"; sleep 2
 tap "Use on the phone only"
@@ -52,6 +52,15 @@ sleep 4
 adb shell input keyevent KEYCODE_WAKEUP; sleep 1; adb shell wm dismiss-keyguard; sleep 4
 adb exec-out screencap -p > out/4-arrived.png
 tap "=Setup"; sleep 1; tap "Map colors"; sleep 1; tap "Map colors"; sleep 1; tap "=Ride"; sleep 5; adb exec-out screencap -p > out/4b-night.png
+tap "=Setup"; sleep 1; tap "Map colors"; sleep 1; tap "=Ride"; sleep 4
+# Handlebar: the bike's buttons arrive as volume changes. Then the ride screen and gas stations.
+tap "=Next screen"; sleep 3; adb exec-out screencap -p > out/4c-ride-screen.png; tap "=Next screen"
+tap "=Zoom out"; tap "=Zoom out"; sleep 6; adb exec-out screencap -p > out/4d-zoomed-out.png
+tap "=Gas stations"; sleep 8; adb exec-out screencap -p > out/4e-fuel.png; adb shell input keyevent KEYCODE_BACK; sleep 1
+tap "=Setup"; sleep 1; for _ in 1 2 3; do adb shell input swipe 500 1700 500 700; sleep 1; done; adb exec-out screencap -p > out/4f-setup-low.png
+tap "=Use the handlebar buttons"; sleep 5
+adb shell cmd media_session volume --stream 3 --adj raise; sleep 2; adb shell cmd media_session volume --stream 3 --adj lower; sleep 2
+adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE; sleep 2; tap "=Use the handlebar buttons"; sleep 1; tap "=Ride"; sleep 2
 tap "=Stop"; sleep 3
 tap "=Trips"; sleep 8; adb exec-out screencap -p > out/5-trips.png
 tap " km, "; sleep 8; adb exec-out screencap -p > out/6-trip.png
@@ -61,7 +70,9 @@ fill() { # odometer, liters, price
   adb shell input text $1; adb shell input keyevent KEYCODE_TAB; adb shell input text $2; adb shell input keyevent KEYCODE_TAB; adb shell input text $3
   tap "=Save"; sleep 2
 }
-tap "=Bike"; sleep 2; fill 5000 11 650; fill 5250 10 600; adb exec-out screencap -p > out/7-bike.png
+tap "=Bike"; sleep 2; fill 5000 11 650; fill 5250 10 600
+tap "=Add a maintenance reminder"; sleep 2; adb shell input text Chain; adb shell input keyevent KEYCODE_TAB; adb shell input text 500; adb shell input keyevent KEYCODE_TAB; adb shell input text 0; tap "=Save"; sleep 2
+ adb exec-out screencap -p > out/7-bike.png
 tap "=Setup"; sleep 2; adb exec-out screencap -p > out/8-setup.png
 # The bike switches on while the app is closed and the phone is locked.
 adb shell pm grant $PKG android.permission.ACCESS_BACKGROUND_LOCATION
@@ -71,5 +82,5 @@ adb shell am broadcast -n $PKG/.TestBikeReceiver >/dev/null; sleep 40
 adb shell run-as $PKG cat files/logs/nk450-log.txt > out/app-log.txt
 adb logcat -d -b crash > out/crash.txt
 kill $GPS
-cat out/drive.txt; grep -E "\[(TEST|NAV|SHARE|TRIP|AUTO|RIDE)\]" out/app-log.txt
+cat out/drive.txt; grep -E "\[(TEST|NAV|SHARE|TRIP|AUTO|RIDE|MAP|KEYS|FUEL)\]" out/app-log.txt
 grep -q "\[NAV\] arrived" out/app-log.txt && grep -q "auto=true" out/app-log.txt && grep -q "offline map ready" out/app-log.txt

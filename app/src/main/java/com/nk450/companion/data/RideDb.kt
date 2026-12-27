@@ -105,6 +105,32 @@ class RideDb private constructor(private val context: Context) : SQLiteOpenHelpe
     fun addFill(f: Fill) { writableDatabase.insertOrThrow("fill", null, values("t" to f.time, "odo" to f.odoKm, "liters" to f.liters, "cost" to f.cost, "full" to f.full)) }
     fun deleteFill(id: Long) { writableDatabase.delete("fill", "id=?", arrayOf("$id")) }
 
+    // ---- maintenance ----
+
+    fun tasks(): List<Task> = list("SELECT id,name,every_km,every_days,last_km,last_t FROM task ORDER BY name") {
+        Task(it.getLong(0), it.getString(1), it.getInt(2), it.getInt(3), it.getDouble(4), it.getLong(5))
+    }
+    fun saveTask(t: Task) {
+        val v = values("name" to t.name, "every_km" to t.everyKm, "every_days" to t.everyDays, "last_km" to t.lastKm, "last_t" to t.lastTime)
+        if (t.id == 0L) writableDatabase.insertOrThrow("task", null, v) else writableDatabase.update("task", v, "id=?", arrayOf("${t.id}"))
+    }
+    fun deleteTask(id: Long) { writableDatabase.delete("task", "id=?", arrayOf("$id")) }
+
+    // ---- places ----
+
+    fun places(): List<SavedPlace> = list("SELECT id,kind,name,detail,lat,lon FROM place ORDER BY used DESC") {
+        SavedPlace(it.getLong(0), it.getString(1), Place(it.getString(2), it.getString(3), LatLon(it.getDouble(4), it.getDouble(5))))
+    }
+    /** Home and work exist once. The list of recent places keeps the last ten. */
+    fun savePlace(kind: String, p: Place, now: Long = System.currentTimeMillis()) {
+        val db = writableDatabase
+        if (kind == HOME || kind == WORK) db.delete("place", "kind=?", arrayOf(kind))
+        else for (old in places()) if (old.kind == kind && com.nk450.companion.map.MapMath.distance(old.place.at, p.at) < 30) deletePlace(old.id)
+        db.insertOrThrow("place", null, values("kind" to kind, "name" to p.name, "detail" to p.detail, "lat" to p.at.lat, "lon" to p.at.lon, "used" to now))
+        places().filter { it.kind == RECENT }.drop(10).forEach { deletePlace(it.id) }
+    }
+    fun deletePlace(id: Long) { writableDatabase.delete("place", "id=?", arrayOf("$id")) }
+
     // ---- backup ----
 
     fun backup(out: OutputStream) {
@@ -114,6 +140,7 @@ class RideDb private constructor(private val context: Context) : SQLiteOpenHelpe
 
     companion object {
         private const val NAME = "rides.db"
+        const val HOME = "home"; const val WORK = "work"; const val FAVORITE = "favorite"; const val RECENT = "recent"
         @Volatile private var one: RideDb? = null
         fun get(c: Context): RideDb = one ?: synchronized(this) { one ?: RideDb(c.applicationContext).also { one = it } }
 

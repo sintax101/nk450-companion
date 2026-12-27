@@ -97,4 +97,12 @@ class RecordsTest {
         for (night in listOf(true, false)) javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(com.nk450.companion.map.RideStyle(night).xml().byteInputStream())
     }
+
+    @Test fun maintenanceByDistanceAndTime() {
+        val day = 86_400_000L
+        val t = com.nk450.companion.data.Task(1, "Chain", 500, 30, 1000.0, 0)
+        fun at(km: Double?, d: Long) = com.nk450.companion.data.Upkeep(t, km, d * day)
+        assertFalse(at(1200.0, 5).due); assertEquals("300 km left, 25 days left", at(1200.0, 5).words())
+        assertTrue(at(1500.0, 5).due); assertTrue(at(1200.0, 31).due); assertTrue(at(1450.0, 5).soon); assertTrue(at(null, 40).due)
+    }
 }

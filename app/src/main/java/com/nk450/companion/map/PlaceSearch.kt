@@ -17,6 +17,10 @@ object PlaceSearch {
         return ask("api/?limit=8&lang=en&q=${URLEncoder.encode(query, "UTF-8")}$bias", open)
     }
 
+    /** Gas stations around a position, nearest first. Used when there is no offline map. */
+    fun fuel(at: LatLon, open: (URL) -> URLConnection): List<Place> =
+        ask("reverse?limit=15&lang=en&radius=15&osm_tag=amenity:fuel&lat=${at.lat}&lon=${at.lon}", open).sortedBy { MapMath.distance(it.at, at) }
+
     /** Short name of a position for the trip list, such as "Capitol Drive, Balanga". */
     fun nameOf(at: LatLon, open: (URL) -> URLConnection): String {
         val p = ask("reverse?limit=1&lang=en&lat=${at.lat}&lon=${at.lon}", open).firstOrNull() ?: return "Unnamed road"

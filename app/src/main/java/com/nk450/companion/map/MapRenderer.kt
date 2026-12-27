@@ -34,7 +34,12 @@ data class MapState(
     /** A warning that must stand out, such as low fuel. */
     val warning: String? = null,
     val night: Boolean = false,
+    /** Added to the automatic zoom by the rider. */
+    val zoomBy: Double = 0.0,
+    /** Numbers for the ride screen, or null to show the map. */
+    val ride: RideNumbers? = null,
 )
+data class RideNumbers(val tripMeters: Double, val rangeKm: Double?, val battery: Int)
 
 /** Draws the map onto any Canvas. No View, window or display is involved. */
 class MapRenderer(private val tiles: TileStore) {
@@ -78,6 +83,7 @@ class MapRenderer(private val tiles: TileStore) {
         night = s.night; tiles.night = s.night
         c.drawColor(if (night) Color.rgb(27, 35, 44) else Color.rgb(226, 224, 218))
         val pose = s.pose
+        if (s.ride != null) return drawRide(c, w, h, s, s.ride)
         if (pose == null) {
             text.textSize = h * 0.09f; text.textAlign = Paint.Align.CENTER; text.color = if (night) Color.LTGRAY else Color.DKGRAY
             c.drawText("Waiting for GPS", w / 2f, h / 2f, text)
@@ -86,6 +92,39 @@ class MapRenderer(private val tiles: TileStore) {
         }
         if (s.progress != null) drawGuidance(c, w, h, s, s.progress) else drawOverlay(c, w, h, s)
         drawCredit(c, w, h)
+        drawWarning(c, w, h, s)
+    }
+
+    /** Large numbers without a map. The next turn stays visible while navigating. */
+    private fun drawRide(c: Canvas, w: Int, h: Int, s: MapState, r: RideNumbers) {
+        val u = h / 100f
+        c.drawColor(Color.rgb(12, 18, 24))
+        text.color = Color.WHITE; text.textAlign = Paint.Align.CENTER
+        val mid = w * 0.3f
+        text.textSize = 52 * u; c.drawText(s.pose?.takeIf { !s.gpsStale }?.let { Math.round(it.speedMps * 3.6).toString() } ?: "--", mid, 52 * u, text)
+        text.textSize = 7 * u; text.color = Color.rgb(150, 170, 185); c.drawText("km/h  GPS", mid, 63 * u, text)
+        val rows = listOfNotNull("Trip" to String.format(Locale.US, "%.1f km", r.tripMeters / 1000), r.rangeKm?.let { "Range" to "~${it.toInt()} km" },
+            "Phone" to "${r.battery}%", "Time" to clock.format(Date()))
+        rows.forEachIndexed { i, (name, value) ->
+            val y = (15 + i * 15) * u
+            text.textAlign = Paint.Align.LEFT; text.textSize = 7 * u; text.color = Color.rgb(150, 170, 185); c.drawText(name, w * 0.6f, y, text)
+            text.textAlign = Paint.Align.RIGHT; text.textSize = 11 * u; text.color = Color.WHITE; c.drawText(value, w - 6 * u, y, text)
+        }
+        val go = s.progress
+        if (go != null) {
+            fill.color = if (go.toTurn < 120 && !go.arrived) Color.rgb(0, 90, 200) else Color.rgb(28, 39, 50)
+            box.set(3 * u, 72 * u, w - 3 * u, 97 * u); c.drawRoundRect(box, 3 * u, 3 * u, fill)
+            drawTurn(c, 17 * u, 84.5f * u, 9 * u, go)
+            text.color = Color.WHITE; text.textAlign = Paint.Align.LEFT
+            val main = if (go.arrived) "Arrived" else Navigator.distance(go.toTurn)
+            text.textSize = 14 * u; c.drawText(main, 32 * u, 89.5f * u, text)
+            val x = 32 * u + text.measureText(main) + 6 * u
+            text.textSize = 8 * u; c.drawText(shorten(if (go.arrived) "" else go.next.street.ifEmpty { Navigator.words(go.next) }, w - x - 6 * u), x, 88 * u, text)
+        } else s.note?.let { text.color = Color.WHITE; text.textAlign = Paint.Align.LEFT; text.textSize = 8 * u; c.drawText(it, 6 * u, 88 * u, text) }
+        drawWarning(c, w, h, s)
+    }
+
+    private fun drawWarning(c: Canvas, w: Int, h: Int, s: MapState) {
         s.warning?.let { warn ->
             val u = h / 100f
             text.color = Color.WHITE; text.textAlign = Paint.Align.RIGHT; text.textSize = 7 * u
@@ -110,7 +149,7 @@ class MapRenderer(private val tiles: TileStore) {
         val ahead = (if (go != null) h * 0.4f else if (s.headingUp) py else h * 0.5f) * 0.8
         val target = if (go != null) AutoZoom.onRoute(pose.speedMps * 3.6, go.toTurn, go.metersLeft, ahead, at.lat)
             else AutoZoom.target(pose.speedMps * 3.6, toGo, ahead, at.lat)
-        zoom = autoZoom.next(target, nowMs)
+        zoom = autoZoom.next((target + s.zoomBy).coerceIn(12.5, 19.0), nowMs)
         val z = AutoZoom.tileLevel(tileZoom, zoom).also { tileZoom = it }
         val scale = Math.pow(2.0, zoom - z).toFloat()
         val x0 = MapMath.worldX(at.lon, z)
