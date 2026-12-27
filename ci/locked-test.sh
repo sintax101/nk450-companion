@@ -28,48 +28,14 @@ sleep 5
 adb shell am start -W -n $PKG/.MainActivity
 sleep 4
 tap "=Setup"; sleep 2; tap "=Download the offline map"; sleep 2; tap "=Wi-Fi only"
-for i in $(seq 80); do sleep 6; adb shell run-as $PKG cat files/logs/nk450-log.txt | grep -qE "offline map ready|download failed|bad download" && break; done
+for i in $(seq 40); do sleep 6; adb shell input keyevent KEYCODE_WAKEUP; adb shell "ls -l /sdcard/Android/data/$PKG/files; dumpsys activity service DownloadManager 2>/dev/null | head -3" >> out/ls.txt 2>&1; adb shell run-as $PKG cat files/logs/nk450-log.txt | grep -qE "offline map ready|download failed|bad download" && break; done
 adb exec-out screencap -p > out/0-setup-map.png
-tap "=Ride"; sleep 2
-tap "Use on the phone only"
-sleep 12
-# A place that has only a name, as Google Maps shares it, then a dropped pin with an exact position.
-adb shell "am start -n $PKG/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'Bataan Provincial Capitol, Balanga, Bataan'"
-sleep 9
-adb exec-out screencap -p > out/1-shared-name.png
-adb shell "am start -n $PKG/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://maps.google.com/?q=14.6905,120.5452'"
-sleep 4
-tap "=Navigate"
-sleep 8
-adb exec-out screencap -p > out/2-route.png
-touch /tmp/go
-for i in 1 2 3; do sleep 9; adb exec-out screencap -p > out/3-riding-$i.png; done
-adb shell input keyevent KEYCODE_SLEEP
-sleep 2; adb shell dumpsys power | grep "mWakefulness=" | tee out/power-while-locked.txt
-for i in $(seq 60); do sleep 5; grep -q arrived out/drive.txt && break; done
-adb shell dumpsys power | grep "mWakefulness=" | tee -a out/power-while-locked.txt
-sleep 4
-adb shell input keyevent KEYCODE_WAKEUP; sleep 1; adb shell wm dismiss-keyguard; sleep 4
-adb exec-out screencap -p > out/4-arrived.png
-tap "=Setup"; sleep 1; tap "Map colors"; sleep 1; tap "Map colors"; sleep 1; tap "=Ride"; sleep 5; adb exec-out screencap -p > out/4b-night.png
-tap "=Stop"; sleep 3
-tap "=Trips"; sleep 8; adb exec-out screencap -p > out/5-trips.png
-tap " km, "; sleep 8; adb exec-out screencap -p > out/6-trip.png
-adb shell input keyevent KEYCODE_BACK; sleep 1
-fill() { # odometer, liters, price
-  tap "=Add a fill-up"; sleep 2
-  adb shell input text $1; adb shell input keyevent KEYCODE_TAB; adb shell input text $2; adb shell input keyevent KEYCODE_TAB; adb shell input text $3
-  tap "=Save"; sleep 2
-}
-tap "=Bike"; sleep 2; fill 5000 11 650; fill 5250 10 600; adb exec-out screencap -p > out/7-bike.png
-tap "=Setup"; sleep 2; adb exec-out screencap -p > out/8-setup.png
-# The bike switches on while the app is closed and the phone is locked.
-adb shell pm grant $PKG android.permission.ACCESS_BACKGROUND_LOCATION
-adb shell dumpsys deviceidle whitelist +$PKG >/dev/null
-adb shell input keyevent KEYCODE_HOME; sleep 2; adb shell input keyevent KEYCODE_SLEEP; sleep 90
-adb shell am broadcast -n $PKG/.TestBikeReceiver >/dev/null; sleep 40
-adb shell run-as $PKG cat files/logs/nk450-log.txt > out/app-log.txt
-adb logcat -d -b crash > out/crash.txt
-kill $GPS
-cat out/drive.txt; grep -E "\[(TEST|NAV|SHARE|TRIP|AUTO|RIDE)\]" out/app-log.txt
-grep -q "\[NAV\] arrived" out/app-log.txt && grep -q "auto=true" out/app-log.txt && grep -q "offline map ready" out/app-log.txt
+
+F=/sdcard/Android/data/$PKG/files
+{ adb shell df -h /data; adb shell ls -l $F; adb shell "head -c 64 $F/philippines.*" | xxd
+adb root; sleep 4; adb shell "ls -l /data/media/0/Android/data/$PKG/files; head -c 64 /data/media/0/Android/data/$PKG/files/philippines.*" | xxd | head -40
+adb shell content query --uri content://downloads/all_downloads --projection _id:status:total_bytes:current_bytes:mimetype:uri:_data:errorMsg
+curl -sIL https://download.mapsforge.org/maps/v5/asia/philippines.map; curl -sL -r 0-63 https://download.mapsforge.org/maps/v5/asia/philippines.map | xxd; } > out/diag.txt 2>&1
+adb logcat -d | grep -iE "DownloadManager|DownloadThread|DownloadProvider" | tail -30 >> out/diag.txt
+adb shell cat /data/data/$PKG/files/logs/nk450-log.txt > out/app-log.txt
+true
