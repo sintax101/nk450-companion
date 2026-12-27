@@ -4,6 +4,7 @@ package com.nk450.companion
 import com.nk450.companion.dash.Handshake
 import com.nk450.companion.dash.PxcFrame
 import com.nk450.companion.dash.QrData
+import com.nk450.companion.map.AutoZoom
 import com.nk450.companion.map.Camera
 import com.nk450.companion.map.LatLon
 import com.nk450.companion.map.MapMath
@@ -67,6 +68,35 @@ class CoreTest {
         val p = Pose(LatLon(14.6781, 120.5404), 90.0, 10.0, 0, 3f)
         assertEquals(10.0, MapMath.distance(p.at, Camera().view(p, 1_000).first), 0.1)
         assertEquals(15.0, MapMath.distance(p.at, Camera().view(p, 60_000).first), 0.1)
+    }
+
+    @Test fun slowIsCloserThanFast() {
+        val z = listOf(0.0, 20.0, 40.0, 60.0, 80.0, 110.0, 150.0).map { AutoZoom.target(it, null, 200.0, 14.7) }
+        assertEquals(17.8, z.first(), 1e-9)
+        assertEquals(15.1, z.last(), 1e-9)
+        assertEquals(z.sortedDescending(), z)
+    }
+
+    @Test fun nearDestinationZoomsInAndFarZoomsOut() {
+        fun at(m: Double) = AutoZoom.target(60.0, m, 200.0, 14.7)
+        val z = listOf(20.0, 100.0, 300.0, 1_000.0, 5_000.0, 50_000.0).map(::at)
+        assertEquals(z.sortedDescending(), z)
+        assertEquals(AutoZoom.MAX, z.first(), 1e-9)
+        assertEquals(AutoZoom.forSpeed(60.0) - 1.0, z.last(), 1e-9)
+    }
+
+    @Test fun zoomGlidesInsteadOfJumping() {
+        val a = AutoZoom(); a.next(17.8, 0)
+        assertTrue(a.next(15.0, 100) > 17.7)
+        var z = 0.0
+        for (t in 200..15_000L step 100) z = a.next(15.0, t)
+        assertEquals(15.0, z, 0.05)
+    }
+
+    @Test fun tileLevelDoesNotFlipBackAndForth() {
+        assertEquals(16, AutoZoom.tileLevel(16, 17.2))
+        assertEquals(17, AutoZoom.tileLevel(17, 17.0))
+        assertEquals(17, AutoZoom.tileLevel(16, 17.5))
     }
 
     @Test fun lockedTestPassesWhenEverythingKeepsRunning() {

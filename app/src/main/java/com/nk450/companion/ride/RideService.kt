@@ -38,6 +38,7 @@ import com.nk450.companion.map.LatLon
 import com.nk450.companion.map.MapMath
 import com.nk450.companion.map.MapRenderer
 import com.nk450.companion.map.MapState
+import com.nk450.companion.map.Place
 import com.nk450.companion.map.Pose
 import com.nk450.companion.map.TileStore
 
@@ -55,7 +56,6 @@ class RideService : Service(), FrameSource {
     private val videoLock = Any()
     private var video: DashVideo? = null
     private var canvas = 800 to 384
-    private var simulate = false
     @Volatile private var pose: Pose? = null
     @Volatile private var track: List<LatLon> = emptyList()
     @Volatile private var lastDrawn = 0L
@@ -95,21 +95,20 @@ class RideService : Service(), FrameSource {
         if (intent == null || intent.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
         startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         holdLocks()
-        simulate = intent.getBooleanExtra(EXTRA_SIMULATE, false)
         pose = null; track = emptyList(); restarts = 0
         val now = SystemClock.elapsedRealtime()
         lastDrawn = now
         handler.removeCallbacksAndMessages(null)
         locations.removeUpdates(gps)
-        if (simulate) handler.post(simulator(now)) else startGps()
+        startGps()
         startVideo(canvas.first, canvas.second)
         val qr = intent.getStringExtra(EXTRA_QR)?.let(QrData::parse)
         if (qr != null) connect(qr) else {
             disconnect()
-            status = "Phone test running, dash not connected"
+            status = "Running on the phone, dash not connected"
         }
         handler.postDelayed(watchdog, 2_000)
-        AppLog.log("[RIDE] started simulate=$simulate dash=${qr != null}")
+        AppLog.log("[RIDE] started dash=${qr != null}")
         return START_NOT_STICKY
     }
 
@@ -149,7 +148,7 @@ class RideService : Service(), FrameSource {
 
     private fun state(now: Long): MapState {
         val p = pose
-        return MapState(p, track, headingUp, simulate, p != null && now - p.timeMs > 5_000)
+        return MapState(p, track, headingUp, destination?.at, p != null && now - p.timeMs > 5_000)
     }
 
     override fun onCanvas(width: Int, height: Int) {
@@ -164,6 +163,8 @@ class RideService : Service(), FrameSource {
         return null
     }
     override fun onFrameSent() { val t = SystemClock.elapsedRealtime(); lastSent = t; report.frameSent(t) }
+    fun open(url: java.net.URL) = tiles.open(url)
+    fun position(): LatLon? = pose?.at
     fun picture(): Bitmap? = synchronized(videoLock) { video }?.copyPicture()
 
     /** Restarts drawing if frames stop, and logs a summary every 30 seconds. */
@@ -182,7 +183,8 @@ class RideService : Service(), FrameSource {
                 lastDrawn = SystemClock.elapsedRealtime()
             }
             if (++ticks % 15 == 0) AppLog.log("[RIDE] screenOff=${report.screenIsOff} frames=$frames dash=${dashConnected()} " +
-                "fixAge=${pose?.let { SystemClock.elapsedRealtime() - it.timeMs }}ms tiles=${tiles.downloaded.get()}/${tiles.failed.get()} failed")
+                "fixAge=${pose?.let { SystemClock.elapsedRealtime() - it.timeMs }}ms accuracy=${pose?.accuracyM}m speed=${pose?.let { Math.round(it.speedMps * 3.6) }}km/h zoom=%.1f ".format(java.util.Locale.US, renderer.zoom) +
+                "tiles=${tiles.downloaded.get()}/${tiles.failed.get()} failed")
             handler.postDelayed(this, 2_000)
         }
     }
@@ -199,13 +201,22 @@ class RideService : Service(), FrameSource {
             .setMinUpdateIntervalMillis(500).build()
         locations.requestLocationUpdates(provider, request, { handler.post(it) }, gps)
         AppLog.log("[GPS] using $provider")
+        // Show the last known place at once instead of an empty map while the first fix arrives.
+        locations.getLastKnownLocation(provider)?.let { l ->
+            pose = Pose(LatLon(l.latitude, l.longitude), l.bearing.toDouble(), 0.0, l.elapsedRealtimeNanos / 1_000_000, l.accuracy)
+        }
     }
 
     private fun onLocation(l: Location) {
         val old = pose
-        val at = LatLon(l.latitude, l.longitude)
+        val fresh = LatLon(l.latitude, l.longitude)
+        // Parked: ignore small GPS wobble so the arrow stands still, unless the new fix is clearly better.
+        val parked = old != null && l.speed < 0.7f && l.accuracy > old.accuracyM * 0.7f &&
+            MapMath.distance(old.at, fresh) < maxOf(5f, l.accuracy)
+        val at = if (parked) old!!.at else fresh
         val bearing = if (l.hasBearing() && l.speed > 0.8f) l.bearing.toDouble() else old?.bearing ?: 0.0
-        accept(Pose(at, bearing, if (l.hasSpeed()) l.speed.toDouble() else 0.0, l.elapsedRealtimeNanos / 1_000_000, l.accuracy))
+        accept(Pose(at, bearing, if (l.hasSpeed()) l.speed.toDouble() else 0.0, l.elapsedRealtimeNanos / 1_000_000,
+            if (parked) old!!.accuracyM else l.accuracy))
     }
 
     private fun accept(p: Pose) {
@@ -214,17 +225,6 @@ class RideService : Service(), FrameSource {
         report.fix(SystemClock.elapsedRealtime(), moved)
         val last = track.lastOrNull()
         if (p.accuracyM < 40 && (last == null || MapMath.distance(last, p.at) > 8)) track = (track + p.at).takeLast(1_500)
-    }
-
-    /** A 40 km/h loop around Balanga, Bataan, so the locked test works while parked. */
-    private fun simulator(start: Long) = object : Runnable {
-        val center = LatLon(14.6781, 120.5404); val radius = 500.0; val speed = 11.1
-        override fun run() {
-            val now = SystemClock.elapsedRealtime()
-            val angle = Math.toDegrees((now - start) / 1000.0 * speed / radius)
-            accept(Pose(MapMath.move(center, angle, radius), (angle + 90) % 360, speed, now, 3f))
-            handler.postDelayed(this, 1_000)
-        }
     }
 
     // ---- power and notification ----
@@ -271,12 +271,12 @@ class RideService : Service(), FrameSource {
     companion object {
         const val ACTION_STOP = "com.nk450.companion.STOP"
         const val EXTRA_QR = "qr"
-        const val EXTRA_SIMULATE = "simulate"
         /** Read by the phone screen only. Null when nothing is running. */
         @Volatile var instance: RideService? = null
             private set
         @Volatile var status = "Stopped"
         @Volatile var headingUp = true
+        @Volatile var destination: Place? = null
         @Volatile var frames = 0L
             private set
     }

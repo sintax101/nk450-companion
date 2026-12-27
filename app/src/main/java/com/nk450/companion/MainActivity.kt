@@ -3,6 +3,7 @@ package com.nk450.companion
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -13,7 +14,10 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -29,7 +33,13 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.nk450.companion.dash.QrData
+import com.nk450.companion.map.LatLon
+import com.nk450.companion.map.MapMath
+import com.nk450.companion.map.Place
+import com.nk450.companion.map.PlaceSearch
 import com.nk450.companion.ride.RideService
+import java.util.Locale
+import kotlin.concurrent.thread
 
 /** Test screen for the prototype. It only shows state, so closing it never stops a ride. */
 @SuppressLint("SetTextI18n", "UseSwitchCompatOrMaterialCode")
@@ -38,7 +48,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var picture: ImageView
     private lateinit var result: TextView
     private lateinit var logs: TextView
-    private lateinit var simulate: Switch
+    private lateinit var goal: TextView
     private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
     private var afterPermission: (() -> Unit)? = null
 
@@ -61,19 +71,23 @@ class MainActivity : ComponentActivity() {
         }
 
         label(24f).apply { text = "NK450 Companion"; typeface = Typeface.DEFAULT_BOLD }
-        label(13f, Color.LTGRAY).text = "Prototype: locked-phone map test. No routing or handlebar control yet."
+        label(13f, Color.LTGRAY).text = "Prototype: live map with your real location. No routes or handlebar control yet."
         status = label(17f, Color.rgb(37, 199, 217))
         picture = ImageView(this).apply { adjustViewBounds = true; setBackgroundColor(Color.DKGRAY); col.addView(this) }
-        simulate = Switch(this).apply {
-            text = "Simulated ride (use while parked)"; textSize = 16f; setTextColor(Color.WHITE); minHeight = dp(52)
-            isChecked = true; col.addView(this)
+        val query = EditText(this).apply {
+            hint = "Search a destination"; textSize = 17f; setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
+            setSingleLine(); imeOptions = EditorInfo.IME_ACTION_SEARCH; minHeight = dp(52); col.addView(this)
+            setOnEditorActionListener { _, _, _ -> search(text.toString()); true }
         }
+        button("Search") { search(query.text.toString()) }
+        goal = label(15f)
+        button("Clear destination") { setDestination(null) }
         Switch(this).apply {
             text = "Turn the map with my direction"; textSize = 16f; setTextColor(Color.WHITE); minHeight = dp(52)
             isChecked = RideService.headingUp
             setOnCheckedChangeListener { _, on -> RideService.headingUp = on }; col.addView(this)
         }
-        button("1. Test on the phone only") { start(null) }
+        button("1. Start on the phone only") { start(null) }
         button("2. Scan dash QR and connect") { scan() }
         button("Connect to the saved dash") {
             val saved = prefs.getString("qr", null)
@@ -92,6 +106,10 @@ class MainActivity : ComponentActivity() {
             v.setPadding(b.left, b.top, b.right, b.bottom); insets
         }
         setContentView(scroll)
+        prefs.getString("goal", null)?.split("|", limit = 3)?.let { (lat, lon, name) ->
+            RideService.destination = Place(name, "", LatLon(lat.toDouble(), lon.toDouble()))
+        }
+        showDestination()
     }
 
     private val refresh = object : Runnable {
@@ -101,7 +119,7 @@ class MainActivity : ComponentActivity() {
             picture.visibility = if (service == null) View.GONE else View.VISIBLE
             service?.picture()?.let(picture::setImageBitmap)
             service?.report?.lastResult?.let { prefs.edit().putString("result", it).apply() }
-            result.text = prefs.getString("result", null) ?: "None yet. Start a test, lock the phone for a minute, then unlock it."
+            result.text = prefs.getString("result", null) ?: "None yet. Start the map, lock the phone for a minute, then unlock it."
             logs.text = AppLog.tail(40)
             picture.postDelayed(this, 700)
         }
@@ -111,8 +129,42 @@ class MainActivity : ComponentActivity() {
 
     private fun start(qr: String?) = withPermissions {
         startForegroundService(Intent(this, RideService::class.java)
-            .putExtra(RideService.EXTRA_SIMULATE, simulate.isChecked).putExtra(RideService.EXTRA_QR, qr))
+            .putExtra(RideService.EXTRA_QR, qr))
     }
+
+    private fun search(text: String) {
+        val q = text.trim()
+        if (q.length < 3) return toast("Type at least 3 letters")
+        currentFocus?.let { getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken, 0) }
+        toast("Searching")
+        val service = RideService.instance
+        val near = service?.position()
+        thread {
+            val found = try { Result.success(PlaceSearch.find(q, near) { u -> service?.open(u) ?: u.openConnection() }) }
+                catch (e: Exception) { AppLog.log("[DEST] search failed: $e"); Result.failure(e) }
+            runOnUiThread { if (!isDestroyed) showPlaces(found.getOrNull(), near) }
+        }
+    }
+
+    private fun showPlaces(places: List<Place>?, near: LatLon?) {
+        if (places == null) return toast("Search failed. Check mobile data and try again.")
+        if (places.isEmpty()) return toast("Nothing found. Try the town name too.")
+        val rows = places.map { p ->
+            val far = near?.let { String.format(Locale.US, " (%.1f km)", MapMath.distance(it, p.at) / 1000) }.orEmpty()
+            p.name + far + if (p.detail.isEmpty()) "" else "\n" + p.detail
+        }
+        AlertDialog.Builder(this).setTitle("Choose a destination")
+            .setItems(rows.toTypedArray()) { _, i -> setDestination(places[i]) }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun setDestination(p: Place?) {
+        RideService.destination = p
+        prefs.edit().putString("goal", p?.let { "${it.at.lat}|${it.at.lon}|${it.name}" }).apply()
+        AppLog.log("[DEST] ${if (p == null) "cleared" else "set"}")
+        showDestination()
+    }
+
+    private fun showDestination() { goal.text = "Destination: ${RideService.destination?.name ?: "none"}" }
 
     private fun scan() {
         val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build()

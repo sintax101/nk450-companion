@@ -10,8 +10,10 @@ dash without Android Auto and without keeping the phone screen on.
 | Map drawing without a screen | Implemented but not hardware-verified |
 | Dash connection | Implemented but not hardware-verified |
 | Live position | Implemented but not hardware-verified |
+| Zoom by speed and by distance to the destination | Implemented but not hardware-verified |
+| Place search (OpenStreetMap, Photon) | Implemented |
 | Screen-off test report | Implemented, logic covered by unit tests |
-| Routing, voice, search | Not started |
+| Routing, voice | Not started |
 | Handlebar controls | Not started, waiting for button test results |
 | RPM, gear, fuel | Not supported: a no-T-Box 450NK did not share them |
 
