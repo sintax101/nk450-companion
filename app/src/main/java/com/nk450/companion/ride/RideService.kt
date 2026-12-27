@@ -1,0 +1,283 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package com.nk450.companion.ride
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.location.LocationRequest
+import android.net.wifi.WifiManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
+import com.nk450.companion.AppLog
+import com.nk450.companion.MainActivity
+import com.nk450.companion.R
+import com.nk450.companion.dash.BikeWifi
+import com.nk450.companion.dash.BikeWifiP2p
+import com.nk450.companion.dash.DashServer
+import com.nk450.companion.dash.FrameSource
+import com.nk450.companion.dash.QrData
+import com.nk450.companion.map.DashVideo
+import com.nk450.companion.map.LatLon
+import com.nk450.companion.map.MapMath
+import com.nk450.companion.map.MapRenderer
+import com.nk450.companion.map.MapState
+import com.nk450.companion.map.Pose
+import com.nk450.companion.map.TileStore
+
+/** Owns everything that must survive a locked phone: position, map drawing, video and the dash link. */
+class RideService : Service(), FrameSource {
+    private lateinit var worker: HandlerThread
+    private lateinit var handler: Handler
+    private lateinit var tiles: TileStore
+    private lateinit var renderer: MapRenderer
+    private lateinit var wifi: BikeWifi
+    private lateinit var server: DashServer
+    private lateinit var locations: LocationManager
+    private var wakeLock: PowerManager.WakeLock? = null
+    private val wifiLocks = ArrayList<WifiManager.WifiLock>()
+    private val videoLock = Any()
+    private var video: DashVideo? = null
+    private var canvas = 800 to 384
+    private var simulate = false
+    @Volatile private var pose: Pose? = null
+    @Volatile private var track: List<LatLon> = emptyList()
+    @Volatile private var lastDrawn = 0L
+    @Volatile private var lastSent = 0L
+    private var restarts = 0
+    val report = ScreenOffReport()
+
+    private val gps = LocationListener { onLocation(it) }
+    private val screen = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            val now = SystemClock.elapsedRealtime()
+            if (i.action == Intent.ACTION_SCREEN_OFF) {
+                AppLog.log("[TEST] screen off"); report.screenOff(now)
+            } else report.screenOn(now, dashConnected())?.let { r ->
+                r.lines().forEach { AppLog.log("[TEST] $it") }
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        worker = HandlerThread("ride").apply { start() }
+        handler = Handler(worker.looper)
+        tiles = TileStore(this, AppLog::log)
+        renderer = MapRenderer(tiles)
+        wifi = BikeWifi(this, AppLog::log)
+        server = DashServer(this, this, AppLog::log) { status = it }
+        locations = getSystemService(LocationManager::class.java)
+        registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) },
+            RECEIVER_NOT_EXPORTED)
+        instance = this
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null || intent.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
+        startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        holdLocks()
+        simulate = intent.getBooleanExtra(EXTRA_SIMULATE, false)
+        pose = null; track = emptyList(); restarts = 0
+        val now = SystemClock.elapsedRealtime()
+        lastDrawn = now
+        handler.removeCallbacksAndMessages(null)
+        locations.removeUpdates(gps)
+        if (simulate) handler.post(simulator(now)) else startGps()
+        startVideo(canvas.first, canvas.second)
+        val qr = intent.getStringExtra(EXTRA_QR)?.let(QrData::parse)
+        if (qr != null) connect(qr) else {
+            disconnect()
+            status = "Phone test running, dash not connected"
+        }
+        handler.postDelayed(watchdog, 2_000)
+        AppLog.log("[RIDE] started simulate=$simulate dash=${qr != null}")
+        return START_NOT_STICKY
+    }
+
+    // ---- dash link ----
+
+    private fun connect(qr: QrData) {
+        disconnect()
+        status = "Joining the dash Wi-Fi"
+        AppLog.log("[WIFI] $qr")
+        if (!qr.preferP2p) return joinAccessPoint(qr)
+        BikeWifiP2p.connect(this, qr,
+            onConnected = { own, bike -> handler.post { server.start(null, own, bike) } },
+            onFailed = { why ->
+                AppLog.log("[WIFI] Wi-Fi Direct failed ($why), trying a normal join")
+                handler.post { BikeWifiP2p.stop(AppLog::log); joinAccessPoint(qr) }
+            },
+            log = AppLog::log, timeoutMs = 20_000)
+    }
+
+    private fun joinAccessPoint(qr: QrData) = wifi.join(qr,
+        onJoined = { n -> handler.postDelayed({ server.start(n, null, null) }, 500) },
+        onLost = { status = "Dash Wi-Fi lost, waiting for it"; handler.post { server.stop() } })
+
+    private fun disconnect() { server.stop(); wifi.leave(); BikeWifiP2p.stop(AppLog::log) }
+
+    fun dashConnected() = SystemClock.elapsedRealtime() - lastSent < 15_000 && lastSent != 0L
+
+    // ---- video ----
+
+    private fun startVideo(w: Int, h: Int) = synchronized(videoLock) {
+        video?.stop()
+        canvas = w to h
+        video = DashVideo(w, h, { c, cw, ch, t -> renderer.draw(c, cw, ch, state(t), t) }, {
+            val t = SystemClock.elapsedRealtime(); lastDrawn = t; frames++; report.frameDrawn(t)
+        }, AppLog::log).also { it.start() }
+    }
+
+    private fun state(now: Long): MapState {
+        val p = pose
+        return MapState(p, track, headingUp, simulate, p != null && now - p.timeMs > 5_000)
+    }
+
+    override fun onCanvas(width: Int, height: Int) {
+        if (canvas != width to height) startVideo(width, height)
+    }
+    override fun onReaderAttached() { synchronized(videoLock) { video }?.onReaderAttached() }
+    override fun nextFrame(timeoutMs: Long): ByteArray? {
+        val end = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < end) {
+            synchronized(videoLock) { video }?.nextFrame(250)?.let { return it }
+        }
+        return null
+    }
+    override fun onFrameSent() { val t = SystemClock.elapsedRealtime(); lastSent = t; report.frameSent(t) }
+    fun picture(): Bitmap? = synchronized(videoLock) { video }?.copyPicture()
+
+    /** Restarts drawing if frames stop, and logs a summary every 30 seconds. */
+    private val watchdog = object : Runnable {
+        var ticks = 0
+        override fun run() {
+            val quiet = SystemClock.elapsedRealtime() - lastDrawn
+            val failed = synchronized(videoLock) { video?.failure }
+            if (failed != null || quiet > 4_000) {
+                restarts++
+                AppLog.log("[VIDEO] restart #$restarts: ${failed ?: "no frame for $quiet ms"}")
+                try {
+                    startVideo(canvas.first, canvas.second)
+                    if (dashConnected()) onReaderAttached()
+                } catch (e: Exception) { AppLog.log("[VIDEO] restart failed: $e") }
+                lastDrawn = SystemClock.elapsedRealtime()
+            }
+            if (++ticks % 15 == 0) AppLog.log("[RIDE] screenOff=${report.screenIsOff} frames=$frames dash=${dashConnected()} " +
+                "fixAge=${pose?.let { SystemClock.elapsedRealtime() - it.timeMs }}ms tiles=${tiles.downloaded.get()}/${tiles.failed.get()} failed")
+            handler.postDelayed(this, 2_000)
+        }
+    }
+
+    // ---- position ----
+
+    @SuppressLint("MissingPermission")
+    private fun startGps() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            AppLog.log("[GPS] precise location is not allowed"); status = "Allow precise location, then start again"; return
+        }
+        val provider = if (locations.hasProvider(LocationManager.FUSED_PROVIDER)) LocationManager.FUSED_PROVIDER else LocationManager.GPS_PROVIDER
+        val request = LocationRequest.Builder(1_000).setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
+            .setMinUpdateIntervalMillis(500).build()
+        locations.requestLocationUpdates(provider, request, { handler.post(it) }, gps)
+        AppLog.log("[GPS] using $provider")
+    }
+
+    private fun onLocation(l: Location) {
+        val old = pose
+        val at = LatLon(l.latitude, l.longitude)
+        val bearing = if (l.hasBearing() && l.speed > 0.8f) l.bearing.toDouble() else old?.bearing ?: 0.0
+        accept(Pose(at, bearing, if (l.hasSpeed()) l.speed.toDouble() else 0.0, l.elapsedRealtimeNanos / 1_000_000, l.accuracy))
+    }
+
+    private fun accept(p: Pose) {
+        val moved = pose?.let { MapMath.distance(it.at, p.at) } ?: 0.0
+        pose = p
+        report.fix(SystemClock.elapsedRealtime(), moved)
+        val last = track.lastOrNull()
+        if (p.accuracyM < 40 && (last == null || MapMath.distance(last, p.at) > 8)) track = (track + p.at).takeLast(1_500)
+    }
+
+    /** A 40 km/h loop around Balanga, Bataan, so the locked test works while parked. */
+    private fun simulator(start: Long) = object : Runnable {
+        val center = LatLon(14.6781, 120.5404); val radius = 500.0; val speed = 11.1
+        override fun run() {
+            val now = SystemClock.elapsedRealtime()
+            val angle = Math.toDegrees((now - start) / 1000.0 * speed / radius)
+            accept(Pose(MapMath.move(center, angle, radius), (angle + 90) % 360, speed, now, 3f))
+            handler.postDelayed(this, 1_000)
+        }
+    }
+
+    // ---- power and notification ----
+
+    private fun holdLocks() {
+        if (wakeLock == null) wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NK450:ride").apply { setReferenceCounted(false) }
+        wakeLock?.acquire(6 * 3600 * 1000L)
+        if (wifiLocks.isEmpty()) {
+            val wm = applicationContext.getSystemService(WifiManager::class.java)
+            // High performance covers the screen-off case. Low latency only acts with the screen on.
+            @Suppress("DEPRECATION")
+            for (mode in intArrayOf(WifiManager.WIFI_MODE_FULL_HIGH_PERF, WifiManager.WIFI_MODE_FULL_LOW_LATENCY))
+                wifiLocks += wm.createWifiLock(mode, "NK450:$mode").apply { setReferenceCounted(false); acquire() }
+        }
+    }
+
+    private fun notification(): Notification {
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel("ride", "Ride in progress", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 1, Intent(this, RideService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, "ride").setSmallIcon(R.drawable.ic_stat).setContentTitle("NK450 Companion is running")
+            .setContentText("Map and position stay active while the phone is locked").setContentIntent(open).setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Stop", stop).build()).build()
+    }
+
+    override fun onDestroy() {
+        instance = null
+        status = "Stopped"
+        unregisterReceiver(screen)
+        locations.removeUpdates(gps)
+        handler.removeCallbacksAndMessages(null)
+        disconnect()
+        synchronized(videoLock) { video?.stop(); video = null }
+        tiles.close()
+        worker.quitSafely()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wifiLocks.forEach { if (it.isHeld) it.release() }
+        AppLog.log("[RIDE] stopped")
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_STOP = "com.nk450.companion.STOP"
+        const val EXTRA_QR = "qr"
+        const val EXTRA_SIMULATE = "simulate"
+        /** Read by the phone screen only. Null when nothing is running. */
+        @Volatile var instance: RideService? = null
+            private set
+        @Volatile var status = "Stopped"
+        @Volatile var headingUp = true
+        @Volatile var frames = 0L
+            private set
+    }
+}

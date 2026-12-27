@@ -1,0 +1,37 @@
+plugins { id("com.android.application") }
+
+android {
+    namespace = "com.nk450.companion"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.nk450.companion"
+        minSdk = 31
+        targetSdk = 36
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = "0.1.0"
+    }
+    // Fixed key for test builds only, so each new APK installs over the last one.
+    signingConfigs {
+        create("test") {
+            storeFile = file("test-signing.keystore")
+            storePassword = "android"
+            keyAlias = "nk450test"
+            keyPassword = "android"
+        }
+    }
+    buildTypes {
+        debug { signingConfig = signingConfigs.getByName("test") }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.18.0")
+    implementation("androidx.activity:activity-ktx:1.13.0")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    testImplementation("junit:junit:4.13.2")
+}
