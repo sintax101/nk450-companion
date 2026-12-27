@@ -221,8 +221,8 @@ class RideService : Service(), FrameSource {
         if (routing || now < nextTry || arrivedAt != 0L) return
         val left = navigator?.needsNewRoute == true
         if (navigator != null && !left) return
-        // The last known place may be old, so wait for a real fix.
-        if (now - p.timeMs > 10_000) return
+        // Android can pause updates while parked, so a recent accurate place is good enough to start from.
+        if (now - p.timeMs > 10 * 60_000 || p.accuracyM > 100) return
         routing = true
         if (left) { routeNote = "Finding new route"; AppLog.log("[NAV] left the route") }
         val heading = if (p.speedMps > 2) p.bearing.toInt() % 360 else null
