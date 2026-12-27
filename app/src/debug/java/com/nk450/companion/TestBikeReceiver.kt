@@ -11,10 +11,6 @@ import java.io.IOException
 
 class TestBikeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.getBooleanExtra("google", false)) {
-            context.getSharedPreferences("app", Context.MODE_PRIVATE).edit().putBoolean("googleTest", true).apply()
-            return AppLog.log("[GOOGLE] test without a key")
-        }
         if (!intent.getBooleanExtra("backup", false)) return AutoStart.start(context)
         // Saves a backup, deletes everything, restores it and compares.
         fun state() = RideDb.get(context).let { listOf(it.trips(), it.fills(), it.tasks(), it.places(), it.odometerKm(), it.trips().sumOf { t -> it.points(t.id).size }) }.toString()
