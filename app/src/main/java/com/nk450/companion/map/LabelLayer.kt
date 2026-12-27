@@ -25,8 +25,7 @@ class LabelLayer {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; isFakeBoldText = true; strokeJoin = Paint.Join.ROUND }
     private val taken = ArrayList<FloatArray>()
 
-    fun draw(c: Canvas, v: View2d, tiles: List<TileNames>, zoom: Double, night: Boolean, avoid: List<RectF>) {
-        val u = v.h / 100f
+    fun draw(c: Canvas, v: View2d, tiles: List<TileNames>, zoom: Double, night: Boolean, avoid: List<RectF>, u: Float = v.h / 100f) {
         taken.clear()
         val area = RectF(5 * u, 7 * u, v.w - 5 * u, v.h - 7 * u)
         // The rider's own arrow stays clear.

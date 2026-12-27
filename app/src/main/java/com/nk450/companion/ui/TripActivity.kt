@@ -21,7 +21,10 @@ import com.nk450.companion.data.RideDb
 import com.nk450.companion.data.Trip
 import com.nk450.companion.data.TripPoint
 import com.nk450.companion.map.LatLon
+import com.nk450.companion.map.LabelLayer
 import com.nk450.companion.map.MapMath
+import com.nk450.companion.map.TileNames
+import com.nk450.companion.map.View2d
 import com.nk450.companion.map.TileStore
 import java.io.File
 import java.text.SimpleDateFormat
@@ -90,6 +93,7 @@ class TripMapView(context: Context, private val tiles: TileStore, private val ro
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val box = RectF()
+    private val labels = LabelLayer()
 
     override fun onDraw(c: Canvas) {
         c.drawColor(Color.rgb(226, 224, 218))
@@ -110,6 +114,13 @@ class TripMapView(context: Context, private val tiles: TileStore, private val ro
                 val bmp = tiles.get(z, Math.floorMod(tx, 1 shl z), ty)
                 if (bmp == null) waiting = true else c.drawBitmap(bmp, null, box, picture)
             }
+        val names = ArrayList<TileNames>()
+        for (ty in floor(y0 / MapMath.TILE).toInt()..floor((y0 + height / s) / MapMath.TILE).toInt())
+            for (tx in floor(x0 / MapMath.TILE).toInt()..floor((x0 + width / s) / MapMath.TILE).toInt()) tiles.names(z, tx, ty)?.let { names += it }
+        if (names.isNotEmpty()) {
+            val whole = MapMath.TILE * (1 shl z).toDouble()
+            labels.draw(c, View2d((x0 + width / 2 / s) / whole, (y0 + height / 2 / s) / whole, whole * s, 0f, width / 2f, height / 2f, width, height), names, z + 1.0, false, emptyList(), height * 0.55f / 100f)
+        }
         val path = Path()
         route.forEachIndexed { i, p ->
             val x = ((MapMath.worldX(p.lon, z) - x0) * s).toFloat(); val y = ((MapMath.worldY(p.lat, z) - y0) * s).toFloat()

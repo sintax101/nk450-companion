@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import com.nk450.companion.AppLog
 import org.mapsforge.core.model.Tile
 import org.mapsforge.map.android.graphics.AndroidGraphicFactory
+import org.mapsforge.map.datastore.Way
 import org.mapsforge.map.layer.renderer.DatabaseRenderer
 import org.mapsforge.map.layer.renderer.RendererJob
 import org.mapsforge.map.model.DisplayModel
@@ -47,7 +48,12 @@ class OfflineMap private constructor(context: Context, file: File) {
                 if (i % 2 == 0) MapMath.worldX(p.longitude, 0) / MapMath.TILE else MapMath.worldY(p.latitude, 0) / MapMath.TILE
             })
         }
-        val points = data.pois.mapNotNull { poi ->
+        // Many gas stations are drawn as an area instead of a point.
+        val pumps = data.ways.filter { w -> w.tags.any { it.key == "amenity" && it.value == "fuel" } }.mapNotNull { w ->
+            val p = middle(w) ?: return@mapNotNull null
+            PointName("", "fuel", MapMath.worldX(p.lon, 0) / MapMath.TILE, MapMath.worldY(p.lat, 0) / MapMath.TILE)
+        }
+        val points = pumps + data.pois.mapNotNull { poi ->
             val kind = poi.tags.firstOrNull { it.key == "place" }?.value ?: if (poi.tags.any { it.key == "amenity" && it.value == "fuel" }) "fuel" else return@mapNotNull null
             PointName(poi.tags.firstOrNull { it.key == "name" }?.value.orEmpty(), kind,
                 MapMath.worldX(poi.position.longitude, 0) / MapMath.TILE, MapMath.worldY(poi.position.latitude, 0) / MapMath.TILE)
@@ -59,10 +65,22 @@ class OfflineMap private constructor(context: Context, file: File) {
     fun fuel(at: LatLon): List<Place> {
         val z = 14
         val x = (MapMath.worldX(at.lon, z) / MapMath.TILE).toInt(); val y = (MapMath.worldY(at.lat, z) / MapMath.TILE).toInt()
-        val data = map.readPoiData(Tile(x - 4, y - 4, z.toByte(), SIZE), Tile(x + 4, y + 4, z.toByte(), SIZE)) ?: return emptyList()
-        return data.pois.filter { p -> p.tags.any { it.key == "amenity" && it.value == "fuel" } }.map { p ->
+        val data = map.readMapData(Tile(x - 4, y - 4, z.toByte(), SIZE), Tile(x + 4, y + 4, z.toByte(), SIZE)) ?: return emptyList()
+        val areas = data.ways.filter { w -> w.tags.any { it.key == "amenity" && it.value == "fuel" } }.mapNotNull { w ->
+            middle(w)?.let { Place(w.tags.firstOrNull { t -> t.key == "name" }?.value?.let(::short) ?: "Gas station", "", it) }
+        }
+        val all = areas + data.pois.filter { p -> p.tags.any { it.key == "amenity" && it.value == "fuel" } }.map { p ->
             Place(p.tags.firstOrNull { it.key == "name" }?.value?.let(::short) ?: "Gas station", "", LatLon(p.position.latitude, p.position.longitude))
-        }.distinctBy { it.at }.sortedBy { MapMath.distance(it.at, at) }
+        }
+        // A station can be on the map twice, as a point and as an area.
+        val out = ArrayList<Place>()
+        for (p in all.sortedBy { MapMath.distance(it.at, at) }) if (out.none { MapMath.distance(it.at, p.at) < 40 }) out += p
+        return out
+    }
+
+    private fun middle(w: Way): LatLon? {
+        val line = w.latLongs.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+        return LatLon(line.sumOf { it.latitude } / line.size, line.sumOf { it.longitude } / line.size)
     }
 
     fun close() = map.close()

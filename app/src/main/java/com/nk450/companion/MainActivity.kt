@@ -145,6 +145,16 @@ class MainActivity : ComponentActivity() {
         title("NK450 Companion")
         status = label(16f, Ink.accent)
         picture = ImageView(this@MainActivity).apply { adjustViewBounds = true; setBackgroundColor(Color.DKGRAY); col.addView(this) }
+        screens = LinearLayout(this@MainActivity).apply {
+            for ((t, f) in listOf<Pair<String, (RideService) -> Unit>>("Zoom in" to { it.zoom(1) }, "Zoom out" to { it.zoom(-1) }, "Next screen" to { it.nextScreen() }))
+                addView(bigButton(t, false) { RideService.instance?.let(f) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        col.addView(screens)
+        connectButtons = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+        connectButtons.addView(bigButton("Connect to my dash", true) { connect() })
+        connectButtons.addView(bigButton("Use on the phone only", false) { start(null) })
+        col.addView(connectButtons)
+        stopButton = button("Stop") { stopService(Intent(this@MainActivity, RideService::class.java)) }
         heading("Where to")
         val query = EditText(this@MainActivity).apply {
             hint = "Search a destination"; textSize = 17f; setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
@@ -165,15 +175,6 @@ class MainActivity : ComponentActivity() {
         keep = button("Save this place") { savePlace() }
         button("Clear destination") { setDestination(null) }
         label(13f, Color.LTGRAY, "Or find a place in Google Maps, tap Share and choose \"Navigate on my 450NK\".")
-        heading("Dash")
-        button("Connect to my dash", main = true) { connect() }
-        button("Use on the phone only") { start(null) }
-        screens = LinearLayout(this@MainActivity).apply {
-            for ((t, f) in listOf<Pair<String, (RideService) -> Unit>>("Zoom in" to { it.zoom(1) }, "Zoom out" to { it.zoom(-1) }, "Next screen" to { it.nextScreen() }))
-                addView(bigButton(t, false) { RideService.instance?.let(f) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        }
-        col.addView(screens)
-        button("Stop") { stopService(Intent(this@MainActivity, RideService::class.java)) }
     }
 
     private lateinit var autoText: TextView
@@ -181,6 +182,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var traffic: View
     private lateinit var keep: View
     private lateinit var screens: View
+    private lateinit var connectButtons: LinearLayout
+    private lateinit var stopButton: View
 
     private fun buildSetup() = Page(this).apply {
         title("Setup")
@@ -482,6 +485,10 @@ class MainActivity : ComponentActivity() {
         traffic.visibility = if (RideService.destination == null) View.GONE else View.VISIBLE
         keep.visibility = traffic.visibility
         screens.visibility = if (RideService.instance == null) View.GONE else View.VISIBLE
+        stopButton.visibility = screens.visibility
+        // While the ride runs only on the phone, connecting to the dash stays one tap away.
+        connectButtons.visibility = if (RideService.instance?.wantsDash == true) View.GONE else View.VISIBLE
+        connectButtons.getChildAt(1).visibility = if (RideService.instance == null) View.VISIBLE else View.GONE
         goal.text = "Destination: ${RideService.destination?.name ?: "none"}$rest" + (RideService.afterwards?.let { "\nThen: ${it.name}" } ?: "")
     }
 

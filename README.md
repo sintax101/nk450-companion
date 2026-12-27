@@ -7,18 +7,21 @@ dash without Android Auto and without keeping the phone screen on.
 
 | Feature | Status |
 | --- | --- |
-| Map drawing without a screen | Implemented but not hardware-verified |
-| Dash connection | Implemented and seen working on a 2024 450NK |
-| Live position | Implemented but not hardware-verified |
-| Zoom by speed and by distance to the destination | Implemented but not hardware-verified |
-| Place search (OpenStreetMap, Photon) | Implemented |
-| Screen-off test report | Implemented, logic covered by unit tests |
-| Turn-by-turn and rerouting (Valhalla, OpenStreetMap) | Implemented but not hardware-verified |
-| Places shared from Google Maps and other apps | Implemented but not hardware-verified |
+| Dash connection | Implemented and seen working on a 2024 450NK (version 0.2.0) |
+| Map drawing with the phone locked | Implemented, tested on an emulator, not hardware-verified |
+| Turn-by-turn and rerouting | Implemented, tested on an emulator, not hardware-verified |
+| Places shared from Google Maps | Implemented, tested with sample text, not with a real short link |
+| Trip recording, trip map, GPX | Implemented, tested on an emulator |
+| Fuel log, range, cost per km | Implemented, tested on an emulator, relies on what the rider types |
+| Starting by itself | Implemented, background start tested on an emulator, the bike's Bluetooth signal not tested |
+| Offline map, riding style, night colors | Implemented, tested on an emulator |
+| Saved places, gas stations, stop on the way | Implemented, partly tested on an emulator |
+| Maintenance reminders | Implemented, tested on an emulator |
+| Handlebar buttons | Experimental, never tested with the bike |
+| Backup and restore | Implemented, not tested on a device |
 | Voice | Left out on purpose |
-| Live traffic | Not started |
-| Handlebar controls | Not started, waiting for button test results |
-| RPM, gear, fuel | Not supported: a no-T-Box 450NK did not share them |
+| Live traffic on the dash | Not supported: no free source allows it |
+| RPM, gear, fuel level | Not supported: a no-T-Box 450NK did not share them |
 
 ## Get the APK
 Every push is built by GitHub Actions. The newest APK and build log are on the `ci-output` branch.

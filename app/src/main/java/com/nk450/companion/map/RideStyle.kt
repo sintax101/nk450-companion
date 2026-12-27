@@ -27,9 +27,9 @@ class RideStyle(private val night: Boolean) : XmlRenderTheme {
         append("<rule e=\"way\" k=\"waterway\" v=\"stream\" zoom-min=\"15\"><line stroke=\"$water\" stroke-width=\"0.4\"/></rule>\n")
         area("building", "*", pick("#E3DFD7", "#25303B"), 16)
         append("<rule e=\"way\" k=\"aeroway\" v=\"runway\"><line stroke=\"${pick("#D0CCD8", "#39424E")}\" stroke-width=\"4\"/></rule>\n")
-        append("<rule e=\"way\" k=\"railway\" v=\"rail|light_rail\" zoom-min=\"13\"><line stroke=\"${pick("#9A9AA2", "#4C5662")}\" stroke-width=\"0.5\"/></rule>\n")
+        append("<rule e=\"way\" k=\"railway\" v=\"rail|light_rail\" zoom-min=\"13\"><line stroke=\"${pick("#9A9AA2", "#4C5662")}\" stroke-width=\"0.25\"/></rule>\n")
         // All edges first, then all fills, so crossings look joined.
-        for (r in ROADS) append("<rule e=\"way\" k=\"highway\" v=\"${r.kinds}\" zoom-min=\"${r.from}\"><line stroke=\"${(if (night) r.dark else r.day).second}\" stroke-width=\"${r.width + 0.45}\" stroke-linecap=\"butt\"/></rule>\n")
+        for (r in ROADS) append("<rule e=\"way\" k=\"highway\" v=\"${r.kinds}\" zoom-min=\"${r.from}\"><line stroke=\"${(if (night) r.dark else r.day).second}\" stroke-width=\"${r.width + 0.22}\" stroke-linecap=\"butt\"/></rule>\n")
         for (r in ROADS) append("<rule e=\"way\" k=\"highway\" v=\"${r.kinds}\" zoom-min=\"${r.from}\"><line stroke=\"${(if (night) r.dark else r.day).first}\" stroke-width=\"${r.width}\"/></rule>\n")
         append("</rendertheme>\n")
     }
@@ -45,15 +45,15 @@ class RideStyle(private val night: Boolean) : XmlRenderTheme {
 
     private companion object {
         val ROADS = listOf(
-            Road("track", 0.5, "#E9E2D0" to "#CFC8B8", "#38424C" to "#12181E", 15),
-            Road("service", 0.8, "#FFFFFF" to "#CBC7BE", "#3B4651" to "#12181E", 15),
-            Road("unclassified|residential|road|living_street|pedestrian", 1.4, "#FFFFFF" to "#C4C0B6", "#4A5763" to "#12181E", 13),
-            Road("tertiary|tertiary_link", 1.9, "#FFFFFF" to "#AFA99C", "#61707E" to "#12181E", 11),
-            Road("motorway_link|trunk_link|primary_link|secondary_link", 1.5, "#FFE08A" to "#C2A049", "#7B6B3A" to "#12181E", 12),
-            Road("secondary", 2.1, "#FFEDA8" to "#CDAE55", "#7A7146" to "#12181E", 9),
-            Road("primary", 2.4, "#FFD76B" to "#BF9230", "#957C35" to "#12181E", 8),
-            Road("trunk", 2.6, "#FFBC57" to "#B9781C", "#A8762D" to "#12181E", 7),
-            Road("motorway", 2.7, "#FF9A40" to "#AD5C15", "#B96E27" to "#12181E", 7),
+            Road("track", 0.25, "#E9E2D0" to "#CFC8B8", "#38424C" to "#12181E", 15),
+            Road("service", 0.35, "#FFFFFF" to "#CBC7BE", "#3B4651" to "#12181E", 15),
+            Road("unclassified|residential|road|living_street|pedestrian", 0.62, "#FFFFFF" to "#C4C0B6", "#4A5763" to "#12181E", 13),
+            Road("tertiary|tertiary_link", 0.85, "#FFFFFF" to "#AFA99C", "#61707E" to "#12181E", 11),
+            Road("motorway_link|trunk_link|primary_link|secondary_link", 0.75, "#FFE08A" to "#C2A049", "#7B6B3A" to "#12181E", 12),
+            Road("secondary", 1.0, "#FFEDA8" to "#CDAE55", "#7A7146" to "#12181E", 9),
+            Road("primary", 1.15, "#FFD76B" to "#BF9230", "#957C35" to "#12181E", 8),
+            Road("trunk", 1.25, "#FFBC57" to "#B9781C", "#A8762D" to "#12181E", 7),
+            Road("motorway", 1.35, "#FF9A40" to "#AD5C15", "#B96E27" to "#12181E", 7),
         )
     }
 }

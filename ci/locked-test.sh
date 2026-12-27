@@ -4,7 +4,7 @@ set -u
 PKG=com.nk450.companion
 mkdir -p out
 tap() { # tap the first element whose text contains $1
-  for _ in 1 2 3 4 5; do
+  for _ in 1 2 3 4 5 6; do
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull -q /sdcard/ui.xml out/ui.xml >/dev/null 2>&1
     pos=$(python3 - "$1" <<'P'
 import re,sys
@@ -15,7 +15,7 @@ for n in re.findall(r'<node [^>]*>', open('out/ui.xml',encoding='utf-8').read())
 P
 )
     [ -n "$pos" ] && { adb shell input tap $pos; return 0; }
-    sleep 3
+    adb shell input swipe 500 1700 500 1100 400; sleep 1
   done
   echo "not found: $1"; return 1
 }
@@ -42,8 +42,9 @@ sleep 4
 tap "=Navigate"
 sleep 8
 adb exec-out screencap -p > out/2-route.png
+tap "=Setup"; sleep 1; tap "Map colors"; sleep 1; tap "=Ride"; sleep 1
 touch /tmp/go
-for i in 1 2 3; do sleep 9; adb exec-out screencap -p > out/3-riding-$i.png; done
+for i in 1 2 3 4; do sleep 7; adb exec-out screencap -p > out/3-riding-$i.png; done
 adb shell input keyevent KEYCODE_SLEEP
 sleep 2; adb shell dumpsys power | grep "mWakefulness=" | tee out/power-while-locked.txt
 for i in $(seq 60); do sleep 5; grep -q arrived out/drive.txt && break; done
@@ -51,14 +52,11 @@ adb shell dumpsys power | grep "mWakefulness=" | tee -a out/power-while-locked.t
 sleep 4
 adb shell input keyevent KEYCODE_WAKEUP; sleep 1; adb shell wm dismiss-keyguard; sleep 4
 adb exec-out screencap -p > out/4-arrived.png
-tap "=Setup"; sleep 1; tap "Map colors"; sleep 1; tap "Map colors"; sleep 1; tap "=Ride"; sleep 5; adb exec-out screencap -p > out/4b-night.png
-tap "=Setup"; sleep 1; tap "Map colors"; sleep 1; tap "=Ride"; sleep 4
 # Handlebar: the bike's buttons arrive as volume changes. Then the ride screen and gas stations.
 tap "=Next screen"; sleep 3; adb exec-out screencap -p > out/4c-ride-screen.png; tap "=Next screen"
 tap "=Zoom out"; tap "=Zoom out"; sleep 6; adb exec-out screencap -p > out/4d-zoomed-out.png
 tap "=Gas stations"; sleep 8; adb exec-out screencap -p > out/4e-fuel.png; adb shell input keyevent KEYCODE_BACK; sleep 1
-tap "=Setup"; sleep 1; for _ in 1 2 3; do adb shell input swipe 500 1700 500 700; sleep 1; done; adb exec-out screencap -p > out/4f-setup-low.png
-tap "=Use the handlebar buttons"; sleep 5
+tap "=Setup"; sleep 1; tap "=Use the handlebar buttons"; sleep 5; adb exec-out screencap -p > out/4f-setup-low.png
 adb shell cmd media_session volume --stream 3 --adj raise; sleep 2; adb shell cmd media_session volume --stream 3 --adj lower; sleep 2
 adb shell input keyevent KEYCODE_MEDIA_PLAY_PAUSE; sleep 2; tap "=Use the handlebar buttons"; sleep 1; tap "=Ride"; sleep 2
 tap "=Stop"; sleep 3
